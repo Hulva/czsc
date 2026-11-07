@@ -9,6 +9,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`CZSC::new` 构造器 fail-loud 输入校验（Rust API 破坏性变更）**：返回类型
+  `Self -> anyhow::Result<Self>`，入口新增 `validate_bars` 单遍校验——非空、
+  dt 非降序（相邻等值=时间延伸，放行）、symbol/freq 全序列一致、OHLC 有限
+  （拒绝 NaN/±inf）且 high>=low。此前空输入在 `bars_raw[0]` 处以晦涩的
+  index panic 崩溃，倒序K线被静默吞掉（bis=0 不报错）；Python 侧
+  `CZSC(bars)` / `CZSC.from_dataframe` 对非法输入统一抛 `ValueError` 并带
+  定位信息（第几根、什么字段）。vol/amount 刻意不校验（指数/停牌K线合法填 0）。
+
 ## [1.0.2] — 待发布
 
 本次范围为 `v1.0.1` 之后已合并的 #347、#348、#349、#368。

@@ -66,7 +66,7 @@ fn seeded_bars(seed: u64, n: usize) -> Vec<RawBar> {
 #[test]
 fn new_populates_symbol_and_freq() {
     let bars = synthetic_zigzag(50);
-    let c = CZSC::new(bars, 50, 6);
+    let c = CZSC::new(bars, 50, 6).unwrap();
     assert_eq!(&*c.symbol, "000001");
     assert_eq!(c.freq, Freq::F30);
     assert_eq!(c.max_bi_num, 50);
@@ -75,7 +75,7 @@ fn new_populates_symbol_and_freq() {
 #[test]
 fn new_consumes_all_bars_and_builds_ubi() {
     let bars = synthetic_zigzag(40);
-    let c = CZSC::new(bars, 50, 6);
+    let c = CZSC::new(bars, 50, 6).unwrap();
     // bars_ubi 是合并后 bar（NewBar）序列；对于 40 根原始 zigzag
     // bar，我们期望合并后的序列非空
     assert!(!c.bars_ubi.is_empty(), "bars_ubi should not be empty");
@@ -84,7 +84,7 @@ fn new_consumes_all_bars_and_builds_ubi() {
 #[test]
 fn fx_and_bi_lists_are_consistent_with_zigzag() {
     let bars = synthetic_zigzag(60);
-    let c = CZSC::new(bars, 50, 6);
+    let c = CZSC::new(bars, 50, 6).unwrap();
     let fxs = c.get_fx_list();
     // 60 根 zigzag bar 的正弦波形必须产出至少 2 个分型（顶底交替）
     assert!(
@@ -105,7 +105,7 @@ fn fx_and_bi_lists_are_consistent_with_zigzag() {
 #[test]
 fn update_bar_appends_incrementally() {
     let bars = synthetic_zigzag(30);
-    let mut c = CZSC::new(bars, 50, 6);
+    let mut c = CZSC::new(bars, 50, 6).unwrap();
     let extra = rb(1_700_000_000 + 30 * 1800, 102.0, 103.0, 104.0, 101.0);
     c.update_bar(extra);
     assert_eq!(c.freq, Freq::F30);
@@ -120,7 +120,7 @@ fn update_bar_appends_incrementally() {
 #[test]
 fn analyzer_clones_independently() {
     let bars = synthetic_zigzag(20);
-    let c = CZSC::new(bars, 50, 6);
+    let c = CZSC::new(bars, 50, 6).unwrap();
     let d = c.clone();
     assert_eq!(d.bi_list.len(), c.bi_list.len());
     assert_eq!(&*d.symbol, &*c.symbol);
@@ -128,7 +128,7 @@ fn analyzer_clones_independently() {
 
 #[test]
 fn fx_list_deduplicates_shared_endpoint_between_finished_bis() {
-    let c = CZSC::new(seeded_bars(1, 80), 50, 6);
+    let c = CZSC::new(seeded_bars(1, 80), 50, 6).unwrap();
     assert!(c.bi_list.len() >= 2);
 
     let shared = c.bi_list[0].fxs.last().unwrap();
@@ -143,7 +143,7 @@ fn fx_list_deduplicates_shared_endpoint_between_finished_bis() {
 
 #[test]
 fn fx_list_deduplicates_bi_to_ubi_boundary_and_keeps_later_ubi_fx() {
-    let c = CZSC::new(seeded_bars(1, 26), 50, 6);
+    let c = CZSC::new(seeded_bars(1, 26), 50, 6).unwrap();
     let last_bi_fx = c.bi_list.last().unwrap().fxs.last().unwrap();
     let ubi_fxs = c.get_ubi_fxs().unwrap();
     assert_eq!(ubi_fxs.first().unwrap().dt, last_bi_fx.dt);
@@ -162,8 +162,8 @@ fn fx_list_deduplicates_bi_to_ubi_boundary_and_keeps_later_ubi_fx() {
 #[test]
 fn min_bi_len_affects_bi_count() {
     let bars = synthetic_zigzag(60);
-    let small = CZSC::new(bars.clone(), 50, 6);
-    let large = CZSC::new(bars, 50, 11);
+    let small = CZSC::new(bars.clone(), 50, 6).unwrap();
+    let large = CZSC::new(bars, 50, 11).unwrap();
     assert!(
         large.bi_list.len() <= small.bi_list.len(),
         "min_bi_len=11 不应比 min_bi_len=6 产出更多笔：{} > {}",

@@ -24,7 +24,7 @@ fn context() -> CZSC {
         .amount(1.0)
         .build()
         .unwrap();
-    CZSC::new(vec![bar], 50, 6)
+    CZSC::new(vec![bar], 50, 6).unwrap()
 }
 
 fn price_change_context(di: usize, close: f64) -> CZSC {
@@ -51,7 +51,7 @@ fn price_change_context(di: usize, close: f64) -> CZSC {
                 .unwrap()
         })
         .collect();
-    CZSC::new(bars, 50, 6)
+    CZSC::new(bars, 50, 6).unwrap()
 }
 
 #[test]
@@ -466,7 +466,7 @@ fn test_normal_doji_preserves_classification_and_migrated_condition() {
                 .unwrap()
         })
         .collect();
-    let context = CZSC::new(bars, 50, 6);
+    let context = CZSC::new(bars, 50, 6).unwrap();
     assert_eq!(context.bars_raw.len(), 12);
     let meta = &SIGNAL_REGISTRY["jcc_szx_V221111"];
     let output = (meta.func)(&context, &HashMap::new(), &mut TaCache::default());

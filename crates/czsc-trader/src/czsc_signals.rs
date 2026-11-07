@@ -101,6 +101,7 @@ pub struct CzscSignals {
 impl CzscSignals {
     fn new_czsc_from_bars(bars: Vec<RawBar>) -> CZSC {
         CZSC::new(bars, resolve_max_bi_num(0), resolve_min_bi_len(0))
+            .expect("内部不变量：BarGenerator 产出的K线已按时间升序且通过 NaN 门禁")
     }
 
     pub fn new(symbol: String, bg: BarGenerator) -> Self {

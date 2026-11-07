@@ -59,6 +59,71 @@ pub struct CZSC {
     pub cache: Arc<RwLock<Option<Py<PyDict>>>>,
 }
 
+/// 校验输入K线序列的合法性 —— fail-loud 输入边界（优化 #3）。
+///
+/// O(n) 单遍扫描，规则：
+/// 1. 非空；
+/// 2. dt 非降序（相邻等值 = 时间延伸/amend 语义，见 `update_bar`，放行）；
+/// 3. symbol / freq 全序列一致 —— 防止拼接多个标的或周期后静默产出垃圾结构；
+/// 4. open/close/high/low 为有限值（拒绝 NaN/±inf）且 high >= low。
+///
+/// vol/amount 刻意不校验：部分数据源对指数/停牌K线合法地填充 0 或缺失。
+pub fn validate_bars(bars: &[RawBar]) -> anyhow::Result<()> {
+    use anyhow::bail;
+
+    if bars.is_empty() {
+        bail!("bars_raw 为空：CZSC 构造至少需要 1 根K线（当前收到 0 根）");
+    }
+    let first = &bars[0];
+    let (symbol, freq) = (first.symbol.clone(), first.freq);
+    let mut prev_dt = None;
+    for (i, b) in bars.iter().enumerate() {
+        if b.symbol != symbol {
+            bail!(
+                "bars_raw[{i}].symbol = {:?} 与第 0 根 {:?} 不一致：一个 CZSC 对象只能承载单一标的",
+                b.symbol,
+                symbol
+            );
+        }
+        if b.freq != freq {
+            bail!(
+                "bars_raw[{i}].freq = {} 与第 0 根 {} 不一致：一个 CZSC 对象只能承载单一周期（疑似拼接了多周期数据）",
+                b.freq,
+                freq
+            );
+        }
+        if let Some(prev) = prev_dt
+            && b.dt < prev
+        {
+            bail!(
+                "bars_raw[{i}].dt = {} 早于 bars_raw[{}].dt = {}：K线必须按时间升序排列（相邻等值=时间延伸，允许）",
+                b.dt,
+                i - 1,
+                prev
+            );
+        }
+        for (field, v) in [
+            ("open", b.open),
+            ("close", b.close),
+            ("high", b.high),
+            ("low", b.low),
+        ] {
+            if !v.is_finite() {
+                bail!("bars_raw[{i}].{field} = {v} 不是有限值（NaN/inf）");
+            }
+        }
+        if b.high < b.low {
+            bail!(
+                "bars_raw[{i}].high = {} < low = {}：K线高低价倒挂",
+                b.high,
+                b.low
+            );
+        }
+        prev_dt = Some(b.dt);
+    }
+    Ok(())
+}
+
 /// 解析"显式参数优先、否则环境变量、否则默认"的 usize 配置。
 /// 显式参数 > 0 时直接采用；否则依次读 UPPER / lower 环境变量，
 /// 解析失败或缺失时回落到 `default`。与 `czsc.envs` 大小写约定一致（spec §3.4）。
@@ -122,8 +187,17 @@ impl CZSC {
         }
     }
 
-    pub fn new(bars_raw: Vec<RawBar>, max_bi_num: usize, min_bi_len: usize) -> Self {
-        // todo check length of bars_raw
+    /// 构造 CZSC 并对输入做 fail-loud 校验（优化 #3）。
+    ///
+    /// 非法输入（空序列 / dt 降序 / symbol·freq 混杂 / OHLC 非有限 / high<low）
+    /// 直接返回错误，不再静默吞掉产出垃圾结构；相邻等 dt 视为时间延伸，放行。
+    /// 校验细节见 [`validate_bars`]。
+    pub fn new(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+    ) -> anyhow::Result<Self> {
+        validate_bars(&bars_raw)?;
 
         let mut c = Self {
             max_bi_num,
@@ -141,7 +215,7 @@ impl CZSC {
             c.update_bar(b);
         }
 
-        c
+        Ok(c)
     }
 
     /// 分型列表，包括 bars_ubi 中的分型
@@ -393,11 +467,12 @@ impl CZSC {
     #[new]
     #[pyo3(signature = (bars_raw, max_bi_num=0, min_bi_len=0))]
     pub fn new_py(bars_raw: Vec<RawBar>, max_bi_num: usize, min_bi_len: usize) -> PyResult<Self> {
-        Ok(CZSC::new(
+        CZSC::new(
             bars_raw,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
-        ))
+        )
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
 
     /// 直接从Arrow格式的DataFrame创建CZSC对象，避免中间转换
@@ -451,12 +526,13 @@ impl CZSC {
             ))
         })?;
 
-        // 批量创建CZSC对象
-        Ok(CZSC::new(
+        // 批量创建CZSC对象（构造内做 fail-loud 校验：非空/dt 升序/symbol·freq 一致/OHLC 有限）
+        CZSC::new(
             bars,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
-        ))
+        )
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
 
     #[getter]
@@ -738,7 +814,8 @@ impl CZSC {
     /// `restored.__getstate__() == obj.__getstate__()` 断言依赖这一点）。
     fn __reduce__(&self, py: Python) -> PyResult<Py<PyAny>> {
         use pyo3::IntoPyObject;
-        let trimmed = CZSC::new(self.bars_raw.clone(), self.max_bi_num, self.min_bi_len);
+        let trimmed = CZSC::new(self.bars_raw.clone(), self.max_bi_num, self.min_bi_len)
+            .expect("内部不变量：已通过构造校验的 bars_raw 复算必然合法");
         let args = (trimmed.bars_raw, self.max_bi_num, self.min_bi_len).into_pyobject(py)?;
         let constructor = py.get_type::<Self>();
         let result = (constructor, args).into_pyobject(py)?;
@@ -868,7 +945,7 @@ dt,symbol,open,close,high,low,vol,amount
     #[test]
     fn test_czsc_bi_list() {
         let bars = get_bars();
-        let c = CZSC::new(bars, 50, 6);
+        let c = CZSC::new(bars, 50, 6).unwrap();
 
         let expected = [
             (
@@ -949,7 +1026,7 @@ dt,symbol,open,close,high,low,vol,amount
     #[test]
     fn test_czsc_fx_list() {
         let bars = get_bars();
-        let c = CZSC::new(bars, 50, 6);
+        let c = CZSC::new(bars, 50, 6).unwrap();
 
         let expected = [
             ("2025-01-15 00:00:00", 50.73),

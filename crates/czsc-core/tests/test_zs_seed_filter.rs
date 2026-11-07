@@ -176,7 +176,15 @@ fn valid_seq_drops_sub_three_bis_zs() {
 fn valid_seq_empty_input_and_all_seeds() {
     assert!(get_valid_zs_seq(&[]).is_empty());
     // 单笔/两笔输入：全是种子，过滤后为空
-    let one = vec![make_bi(100, Mark::G, 10.0, 200, Mark::D, 5.0, Direction::Down)];
+    let one = vec![make_bi(
+        100,
+        Mark::G,
+        10.0,
+        200,
+        Mark::D,
+        5.0,
+        Direction::Down,
+    )];
     assert!(get_valid_zs_seq(&one).is_empty());
     let two = vec![
         make_bi(100, Mark::G, 10.0, 200, Mark::D, 5.0, Direction::Down),
@@ -197,7 +205,7 @@ fn engine_zs_list_excludes_seeds() {
     // （zs_list getter 本体在 cfg(python)+pymethods 块内，Python 侧由
     //  engine_python_zs_list_getter_filters_seeds 直接走 getattr 验证）
     let bars = synthetic_zigzag(300);
-    let c = CZSC::new(bars, 200, 6);
+    let c = CZSC::new(bars, 200, 6).unwrap();
     let zs = get_valid_zs_seq(&c.get_finished_bis());
     assert!(
         zs.iter().all(|z| z.bis.len() >= 3),
@@ -229,7 +237,7 @@ fn engine_python_zs_list_getter_filters_seeds() {
     Python::initialize();
     Python::attach(|py| {
         let bars = synthetic_zigzag(300);
-        let c = CZSC::new(bars, 200, 6);
+        let c = CZSC::new(bars, 200, 6).unwrap();
         let obj = Py::new(py, c).expect("wrap CZSC");
         let zs_any = obj
             .bind(py)
