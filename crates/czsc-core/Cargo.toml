@@ -48,3 +48,9 @@ criterion  = "0.8"
 [[bench]]
 name    = "czsc_analyze_bench"
 harness = false
+
+# 优化 #2：Python 面 getter 成本基准（需 python feature 才有 #[getter] 面）
+[[bench]]
+name              = "getter_cache_bench"
+harness           = false
+required-features = ["python"]

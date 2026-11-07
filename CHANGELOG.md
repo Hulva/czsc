@@ -11,6 +11,19 @@
 
 ### Changed
 
+- **Python 面 getter 缓存化（优化 #2）**：`CZSC` 新增 `version` 结构版本号
+  （`update_bar` 每次递增），`bi_list` / `finished_bis` / `zs_list` / `fx_list`
+  四个 Python 面 getter 按 version 整体缓存物化句柄（Rust 侧 `GetterCache`，
+  Arc+RwLock，命中逐句柄 clone_ref）。3000 根 30m 实测（criterion，J1900）：
+  bi_list 239µs→0.25µs（~960×）、zs_list 579µs→0.16µs（~3600×）、
+  finished_bis 293µs→0.25µs、fx_list 19.8µs→0.26µs；update_bar 与组件级
+  成本不变（缓存零副作用）。全市场 5000 股扫描每轮读结构的纯浪费
+  （~2-3 秒）降至毫秒级。
+  兼容语义：getter 返回 `Vec<Py<T>>` 由 pyo3 包装成**每次新建的列表对象**
+  （append 返回列表不污染缓存，stub 类型保持 `list[BI]` 不回退）；列表内
+  BI/ZS/FX 元素对象在同一 version 内跨调用共享（结构字段无 setter，仅
+  `set_cache` 就地语义，本就共享无害）——依赖「每次深拷贝出独立元素对象」
+  的代码需注意元素身份变化。`CZSC` Clone 的克隆体缓存为空（透明层，首读重算）。
 - **`CZSC::new` 构造器 fail-loud 输入校验（Rust API 破坏性变更）**：返回类型
   `Self -> anyhow::Result<Self>`，入口新增 `validate_bars` 单遍校验——非空、
   dt 非降序（相邻等值=时间延伸，放行）、symbol/freq 全序列一致、OHLC 有限

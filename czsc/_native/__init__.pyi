@@ -256,6 +256,9 @@ class CZSC:
     def zs_list(self) -> builtins.list[ZS]:
         r"""
         基于已完成笔计算的中枢序列。
+        
+        只返回至少 3 笔构成的中枢（缠论定义）；`get_zs_seq` 末尾的 1~2 笔
+        种子对象被过滤，不下发到 API 层。
         """
     @property
     def fx_list(self) -> builtins.list[FX]:
