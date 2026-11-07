@@ -532,9 +532,12 @@ impl CZSC {
     }
 
     /// 基于已完成笔计算的中枢序列。
+    ///
+    /// 只返回至少 3 笔构成的中枢（缠论定义）；`get_zs_seq` 末尾的 1~2 笔
+    /// 种子对象被过滤，不下发到 API 层。
     #[getter]
     fn zs_list(&self) -> Vec<crate::objects::zs::ZS> {
-        utils::get_zs_seq(&self.get_finished_bis())
+        utils::get_valid_zs_seq(&self.get_finished_bis())
     }
 
     /// 获取分型列表（属性，与 czsc 库兼容）

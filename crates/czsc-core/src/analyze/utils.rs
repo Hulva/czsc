@@ -50,6 +50,20 @@ pub fn get_zs_seq(bis: &[BI]) -> Vec<ZS> {
     zs_list
 }
 
+/// 过滤后的中枢序列：只保留由至少 3 笔构成的中枢。
+///
+/// `get_zs_seq` 为让中枢能随后续笔"生长"，会给每个离开笔开一个 1 笔种子；
+/// 种子不满足缠论中枢"至少三段次级别走势重叠"的定义（ZS::is_valid 只校验
+/// 区间接触、不校验笔数，实测 2 笔对象也可能 is_valid=true）。对外 API
+/// （CZSC::zs_list）必须用本函数过滤；内部算法（如 cxt 信号）仍可直接
+/// 使用原始 `get_zs_seq`。
+pub fn get_valid_zs_seq(bis: &[BI]) -> Vec<ZS> {
+    get_zs_seq(bis)
+        .into_iter()
+        .filter(|z| z.bis.len() >= 3)
+        .collect()
+}
+
 /// 判断一组连续笔是否构成对称中枢。
 pub fn is_symmetry_zs(bis: &[BI], threshold: f64) -> bool {
     if bis.len() < 3 || bis.len().is_multiple_of(2) || !threshold.is_finite() || threshold < 0.0 {
