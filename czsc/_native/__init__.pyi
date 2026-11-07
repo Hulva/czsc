@@ -297,9 +297,9 @@ class CZSC:
         最后一笔延伸情况（与 czsc 库兼容）
         判断最后一笔是否在延伸中，True 表示延伸中
         """
-    def __new__(cls, bars_raw: typing.Sequence[RawBar], max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0) -> CZSC: ...
+    def __new__(cls, bars_raw: typing.Sequence[RawBar], max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> CZSC: ...
     @staticmethod
-    def from_dataframe(df_bytes: bytes, freq: Freq, max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0) -> CZSC:
+    def from_dataframe(df_bytes: bytes, freq: Freq, max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> CZSC:
         r"""
         直接从Arrow格式的DataFrame创建CZSC对象，避免中间转换
         这是高性能的批量创建接口，适用于大量数据的初始化
@@ -1331,7 +1331,7 @@ class Market(enum.Enum):
 
     def __new__(cls, ob: typing.Any) -> Market: ...
 
-def check_bi(bars: typing.Sequence[NewBar], min_bi_len: builtins.int = 0) -> typing.Optional[BI]:
+def check_bi(bars: typing.Sequence[NewBar], min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> typing.Optional[BI]:
     r"""
     对 `analyze::utils::check_bi` 的 Python 友好的薄 wrapper。
     丢弃未使用的剩余切片；Python 调用方只消费可选的 BI 值。

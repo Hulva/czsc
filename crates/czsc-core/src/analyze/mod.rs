@@ -45,6 +45,10 @@ pub struct CZSC {
     pub max_bi_num: usize,
     /// 笔的最小长度（去包含后的 K 线根数；默认 6，可由 CZSC_MIN_BI_LEN 覆盖）
     pub min_bi_len: usize,
+    /// 笔划分口径（默认 New；可由 CZSC_BI_ALGO 或构造参数覆盖）
+    #[serde(default)]
+    #[builder(default = "BiAlgo::New")]
+    pub bi_algo: BiAlgo,
     /// 原始K线序列
     pub bars_raw: Vec<RawBar>,
     pub bars_ubi: Vec<NewBar>,
@@ -184,6 +188,46 @@ fn resolve_env_usize(explicit: usize, upper: &str, lower: &str, default: usize) 
     default
 }
 
+/// 笔划分口径（优化 #7：笔口径参数化，此前单一新笔口径无开关）。
+///
+/// 度量差异（跨库对数必踩，文档化）：
+/// - [`BiAlgo::New`]（默认，czsc 既有行为）：两端分型无包含（ab_include）
+///   且处理后K线数（去包含 NewBar，含两端分型）>= min_bi_len（默认 6），
+///   允许相邻分型共用K线。
+/// - [`BiAlgo::Classic`]（老笔/严格）：New 条件之上追加缠论原文约束——
+///   两端分型**不共用K线**且极值K之间**至少 1 根独立K线**，可计算判定为
+///   `idx(fx_b.elements[0]) - idx(fx_a.elements[2]) >= 2`。跨库对齐老笔
+///   口径时启用；建议搭配 min_bi_len=7。注意原文以"处理前合计 >= 5 根"
+///   度量，本实现以处理后序列判定，属可计算近似。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum BiAlgo {
+    /// 新笔（宽口径，默认）
+    #[default]
+    New,
+    /// 老笔（严格口径）
+    Classic,
+}
+
+/// 笔口径：显式参数优先，否则读 `CZSC_BI_ALGO`（大小写不敏感，
+/// new/classic），再否则 New。非法环境值在构造期 fail-loud（panic 带值与合法域）。
+pub fn resolve_bi_algo(explicit: Option<BiAlgo>) -> BiAlgo {
+    if let Some(a) = explicit {
+        return a;
+    }
+    for key in ["CZSC_BI_ALGO", "czsc_bi_algo"] {
+        if let Ok(v) = std::env::var(key) {
+            return match v.trim().to_ascii_lowercase().as_str() {
+                "new" => BiAlgo::New,
+                "classic" => BiAlgo::Classic,
+                other => {
+                    panic!("CZSC_BI_ALGO 非法值 {other:?}：合法域为 new | classic（老笔口径）")
+                }
+            };
+        }
+    }
+    BiAlgo::New
+}
+
 /// 笔最小长度：显式参数 (>0) 优先，否则读 `CZSC_MIN_BI_LEN`（大小写不敏感），再否则 6。
 pub fn resolve_min_bi_len(explicit: usize) -> usize {
     resolve_env_usize(explicit, "CZSC_MIN_BI_LEN", "czsc_min_bi_len", 6)
@@ -237,11 +281,23 @@ impl CZSC {
         max_bi_num: usize,
         min_bi_len: usize,
     ) -> anyhow::Result<Self> {
+        Self::new_with_algo(bars_raw, max_bi_num, min_bi_len, resolve_bi_algo(None))
+    }
+
+    /// 带显式笔口径的构造器（优化 #7）：Python 面与跨库对数场景用；
+    /// 环境变量 CZSC_BI_ALGO 只在 `new` 生效，显式参数最优先。
+    pub fn new_with_algo(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+        bi_algo: BiAlgo,
+    ) -> anyhow::Result<Self> {
         validate_bars(&bars_raw)?;
 
         let mut c = Self {
             max_bi_num,
             min_bi_len,
+            bi_algo,
             bars_raw: Vec::with_capacity(bars_raw.len()), // 预分配容量
             bars_ubi: Vec::with_capacity(bars_raw.len() / 2), // 预估容量
             bi_list: Vec::with_capacity(max_bi_num.min(bars_raw.len() / 10)), // 预估笔数量
@@ -388,7 +444,7 @@ impl CZSC {
                 .filter(|x| x.dt >= fx_a.elements[0].dt)
                 .collect::<Vec<_>>();
 
-            let (bi, bars_ubi_) = check_bi(&bars_ubi, self.min_bi_len);
+            let (bi, bars_ubi_) = check_bi(&bars_ubi, self.min_bi_len, self.bi_algo);
             if let Some(bi) = bi {
                 self.bi_list.push(bi);
             }
@@ -404,7 +460,7 @@ impl CZSC {
         //     self.bars_ubi.last().unwrap().dt,
         //     self.bars_ubi.len()
         // );
-        let (bi, bars_ubi_) = check_bi(&self.bars_ubi, self.min_bi_len);
+        let (bi, bars_ubi_) = check_bi(&self.bars_ubi, self.min_bi_len, self.bi_algo);
         if let Some(bi) = bi {
             self.bi_list.push(bi);
         }
@@ -505,17 +561,36 @@ impl CZSC {
     }
 }
 
+/// Python 面笔口径字符串解析：new / classic（大小写不敏感），非法值 ValueError。
+#[cfg(feature = "python")]
+fn parse_bi_algo(s: &str) -> PyResult<BiAlgo> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "new" => Ok(BiAlgo::New),
+        "classic" => Ok(BiAlgo::Classic),
+        other => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+            "bi_algo 非法值 {other:?}：合法域为 'new'（新笔，默认）| 'classic'（老笔，严格口径）"
+        ))),
+    }
+}
+
 #[cfg(feature = "python")]
 #[cfg_attr(feature = "python", gen_stub_pymethods)]
 #[cfg_attr(feature = "python", pymethods)]
 impl CZSC {
     #[new]
-    #[pyo3(signature = (bars_raw, max_bi_num=0, min_bi_len=0))]
-    pub fn new_py(bars_raw: Vec<RawBar>, max_bi_num: usize, min_bi_len: usize) -> PyResult<Self> {
-        CZSC::new(
+    #[pyo3(signature = (bars_raw, max_bi_num=0, min_bi_len=0, bi_algo="new"))]
+    pub fn new_py(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+        bi_algo: &str,
+    ) -> PyResult<Self> {
+        let algo = parse_bi_algo(bi_algo)?;
+        CZSC::new_with_algo(
             bars_raw,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
+            algo,
         )
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
@@ -528,12 +603,13 @@ impl CZSC {
     /// :param max_bi_num: 最大笔数量限制
     /// :return: CZSC对象
     #[staticmethod]
-    #[pyo3(signature = (df_bytes, freq, max_bi_num=0, min_bi_len=0))]
+    #[pyo3(signature = (df_bytes, freq, max_bi_num=0, min_bi_len=0, bi_algo="new"))]
     pub fn from_dataframe(
         df_bytes: pyo3::Bound<'_, pyo3::types::PyBytes>,
         freq: Freq,
         max_bi_num: usize,
         min_bi_len: usize,
+        bi_algo: &str,
     ) -> PyResult<Self> {
         // 直接从Arrow字节数据创建DataFrame
         let bytes_data = df_bytes.as_bytes();
@@ -572,10 +648,11 @@ impl CZSC {
         })?;
 
         // 批量创建CZSC对象（构造内做 fail-loud 校验：非空/dt 升序/symbol·freq 一致/OHLC 有限）
-        CZSC::new(
+        CZSC::new_with_algo(
             bars,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
+            parse_bi_algo(bi_algo)?,
         )
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
@@ -900,9 +977,21 @@ impl CZSC {
     /// `restored.__getstate__() == obj.__getstate__()` 断言依赖这一点）。
     fn __reduce__(&self, py: Python) -> PyResult<Py<PyAny>> {
         use pyo3::IntoPyObject;
-        let trimmed = CZSC::new(self.bars_raw.clone(), self.max_bi_num, self.min_bi_len)
-            .expect("内部不变量：已通过构造校验的 bars_raw 复算必然合法");
-        let args = (trimmed.bars_raw, self.max_bi_num, self.min_bi_len).into_pyobject(py)?;
+        let trimmed = CZSC::new_with_algo(
+            self.bars_raw.clone(),
+            self.max_bi_num,
+            self.min_bi_len,
+            self.bi_algo,
+        )
+        .expect("内部不变量：已通过构造校验的 bars_raw 复算必然合法");
+        // 口径随序列化传递（优化 #7）：否则对象为 Classic 而环境为默认 New 时
+        // pickle 往返会静默换口径
+        let algo_str = match self.bi_algo {
+            BiAlgo::New => "new",
+            BiAlgo::Classic => "classic",
+        };
+        let args =
+            (trimmed.bars_raw, self.max_bi_num, self.min_bi_len, algo_str).into_pyobject(py)?;
         let constructor = py.get_type::<Self>();
         let result = (constructor, args).into_pyobject(py)?;
         Ok(result.into())

@@ -11,6 +11,22 @@
 
 ### Added
 
+- **笔口径参数化（优化 #7）**：新增 [`BiAlgo`] 枚举——`New`（默认，czsc
+  既有新笔宽口径：分型无包含 + 处理后K线数 ≥ min_bi_len，**允许分型共用
+  K线**）/ `Classic`（老笔严格口径：追加「两端分型不共用K线且极值K之间
+  至少 1 根独立K线」，可计算判定 `idx(fx_b.e0) - idx(fx_a.e2) >= 2`）。
+  此前代码只有一个硬编码新笔口径、无开关（跨库对老笔口径只能手调
+  min_bi_len=7，且共用K线问题无解）。入口三条：Rust
+  `CZSC::new_with_algo(..., BiAlgo)`（`new` 保持环境变量行为）；
+  环境变量 `CZSC_BI_ALGO=classic|new`（仿 `CZSC_MIN_BI_LEN` 先例，非法值
+  构造期 fail-loud）；Python `CZSC(bars, max_bi_num, min_bi_len,
+  bi_algo='new')` / `from_dataframe(..., bi_algo='new')` / `check_bi(...,
+  bi_algo='new')` 字符串参数（默认 'new'，全向后兼容）。pickle
+  `__reduce__` 序列化口径字符串，往返不再可能静默换口径。度量口径差异
+  已文档化（原文按"处理前合计≥5根"，本实现按处理后序列判定，属可计算
+  近似）。回归：`tests/test_bi_algo.rs` 5 例（共用K线 New 成笔/Classic
+  拒、相邻无独立K拒、独立K存在成笔、resolve 优先级），fixture 全序列
+  互不包含（含手造时被 check_fx 吞掉的包含陷阱）。
 - **等高盲区修复（优化 #5）**：`remove_include` 在 `k1.high == k2.high` 时
   不再直接跳过包含处理——退化用低点判方向：等高且低点抬升 → Up、等高且
   低点下降 → Down；完全等价（high、low 全等）保持跳过（k2 无新极值、

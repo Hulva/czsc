@@ -363,7 +363,11 @@ pub fn check_fx(k1: &NewBar, k2: &NewBar, k3: &NewBar) -> Option<FX> {
 ///
 ///    :param bars: 无包含关系K线列表
 ///    :return:
-pub fn check_bi<B>(bars: &[B], min_bi_len: usize) -> (Option<BI>, &[B])
+pub fn check_bi<B>(
+    bars: &[B],
+    min_bi_len: usize,
+    bi_algo: crate::analyze::BiAlgo,
+) -> (Option<BI>, &[B])
 where
     B: AsRef<NewBar>,
 {
@@ -436,8 +440,23 @@ where
     let ab_include = (fx_a.high > fx_b.high && fx_a.low < fx_b.low)
         || (fx_a.high < fx_b.high && fx_a.low > fx_b.low);
 
+    // 老笔口径（BiAlgo::Classic）：两端分型不共用K线且极值K之间至少
+    // 1 根独立K线——可计算判定为 fx_b 首根与 fx_a 末根的序列间隔 >= 2
+    // （间隔 0=共用、1=相邻无独立K、>=2=至少 1 根独立K）。
+    let classic_gap_ok = match bi_algo {
+        crate::analyze::BiAlgo::New => true,
+        crate::analyze::BiAlgo::Classic => {
+            let tail_dt = fx_a.elements[2].dt;
+            let head_dt = fx_b.elements[0].dt;
+            let i_tail = bars.partition_point(|b| b.as_ref().dt <= tail_dt); // idx(e2)+1
+            let i_head = bars.partition_point(|b| b.as_ref().dt < head_dt); // idx(e0)
+            // 间隔槽位 = i_head - i_tail：0=共用、1=相邻无独立K、>=2=至少 1 根独立K
+            i_head > i_tail
+        }
+    };
+
     // 检查成笔条件
-    if !ab_include && bars_a.len() >= min_bi_len {
+    if !ab_include && bars_a.len() >= min_bi_len && classic_gap_ok {
         let fxs_filtered: Vec<_> = fxs
             .iter()
             .filter(|x| x.dt >= start_dt && x.dt <= end_dt)
