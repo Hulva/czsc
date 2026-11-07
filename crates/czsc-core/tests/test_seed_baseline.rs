@@ -52,7 +52,15 @@ fn fingerprint(c: &CZSC) -> String {
     let bis = &c.bi_list;
     let fxs = c.get_fx_list();
     let zs = get_valid_zs_seq(&c.get_finished_bis());
-    let _ = writeln!(out, "bi={} fx={} zs={}", bis.len(), fxs.len(), zs.len());
+    let xds = czsc_core::analyze::segment::build_xd_list(&c.get_finished_bis());
+    let _ = writeln!(
+        out,
+        "bi={} fx={} zs={} xd={}",
+        bis.len(),
+        fxs.len(),
+        zs.len(),
+        xds.len()
+    );
     for bi in bis {
         let dir = if matches!(bi.direction, Direction::Up) {
             "U"
@@ -77,6 +85,17 @@ fn fingerprint(c: &CZSC) -> String {
             z.zg,
             z.zd,
             z.bis.len(),
+        );
+    }
+    for x in &xds {
+        let _ = writeln!(
+            out,
+            "  X {}..{} h={:.4} l={:.4} n={}",
+            x.sdt.timestamp(),
+            x.edt.timestamp(),
+            x.high,
+            x.low,
+            x.bis.len(),
         );
     }
     out

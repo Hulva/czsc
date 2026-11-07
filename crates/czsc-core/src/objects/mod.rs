@@ -17,4 +17,5 @@ pub mod operate;
 pub mod position;
 pub mod signal;
 pub mod state;
+pub mod xd;
 pub mod zs;

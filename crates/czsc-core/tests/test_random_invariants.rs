@@ -182,5 +182,26 @@ fn check_invariants(c: &CZSC, n_fed: usize) -> proptest::test_runner::TestCaseRe
         c.bars_raw.len(),
         n_fed
     );
+
+    // ── 不变量 10：线段（#6 特征序列法）结构自洽 ────────────────
+    let xds = czsc_core::analyze::segment::build_xd_list(&c.get_finished_bis());
+    for xd in &xds {
+        prop_assert!(xd.len() >= 3, "确认段至少 3 笔");
+        prop_assert!(xd.sdt < xd.edt, "段时间递增");
+        prop_assert_eq!(xd.sdt, xd.bis[0].fx_a.dt, "段 sdt=首笔起点");
+        prop_assert_eq!(xd.edt, xd.bis.last().unwrap().fx_b.dt, "段 edt=末笔终点");
+        let h = xd.bis.iter().map(|b| b.get_high()).fold(f64::MIN, f64::max);
+        let l = xd.bis.iter().map(|b| b.get_low()).fold(f64::MAX, f64::min);
+        prop_assert!((xd.high - h).abs() < 1e-9, "段高点=成员笔极值");
+        prop_assert!((xd.low - l).abs() < 1e-9, "段低点=成员笔极值");
+    }
+    for w in xds.windows(2) {
+        prop_assert_ne!(w[0].direction, w[1].direction, "相邻段方向交替");
+        prop_assert_eq!(
+            w[0].bis.last().unwrap().fx_b.dt,
+            w[1].bis[0].fx_a.dt,
+            "相邻段共享转折点（前段末笔终点=后段首笔起点）"
+        );
+    }
     Ok(())
 }

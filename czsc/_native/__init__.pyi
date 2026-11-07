@@ -27,6 +27,7 @@ __all__ = [
     "Position",
     "RawBar",
     "Signal",
+    "XD",
     "ZS",
     "check_bi",
     "check_fx",
@@ -259,6 +260,11 @@ class CZSC:
         
         只返回至少 3 笔构成的中枢（缠论定义）；`get_zs_seq` 末尾的 1~2 笔
         种子对象被过滤，不下发到 API 层。
+        """
+    @property
+    def xd_list(self) -> builtins.list[XD]:
+        r"""
+        线段列表（离线划分直算，未缓存；Python 消费入口）
         """
     @property
     def fx_list(self) -> builtins.list[FX]:
@@ -1043,6 +1049,27 @@ class Signal:
     def to_string(self) -> builtins.str:
         r"""
         获取Signal的完整字符串表示
+        """
+
+@typing.final
+class XD:
+    r"""
+    线段
+    """
+    @property
+    def sdt(self) -> typing.Any:
+        r"""
+        段开始时间
+        """
+    @property
+    def edt(self) -> typing.Any:
+        r"""
+        段结束时间
+        """
+    def __repr__(self) -> builtins.str: ...
+    def set_cache(self, dict: dict) -> None:
+        r"""
+        就地缓存任意计算结果（对齐 BI/ZS 的 set_cache 语义）
         """
 
 @typing.final

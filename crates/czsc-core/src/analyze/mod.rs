@@ -7,6 +7,7 @@ use crate::objects::{
     freq::Freq,
     fx::FX,
     mark::Mark,
+    xd::XD,
 };
 use derive_builder::Builder;
 #[cfg(feature = "python")]
@@ -19,6 +20,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use utils::{check_bi, check_fxs, remove_include};
 pub mod errors;
+pub mod segment;
 pub mod utils;
 
 #[cfg(feature = "python")]
@@ -347,6 +349,15 @@ impl CZSC {
             return self.bi_list[..self.bi_list.len().saturating_sub(1)].to_vec();
         }
         self.bi_list.clone()
+    }
+
+    /// 线段序列（优化 #6：特征序列法离线划分，基于已完成笔）。
+    ///
+    /// 口径与简化（详见 `analyze::segment` 模块文档）：反向笔特征序列 +
+    /// 包含处理 + 反向分型即结束；无缺口二次确认、无破起点快速路径；
+    /// 尾部未确认段不输出。
+    pub fn get_xd_list(&self) -> Vec<XD> {
+        segment::build_xd_list(&self.get_finished_bis())
     }
 
     /// 更新分析结果
@@ -767,6 +778,15 @@ impl CZSC {
             |c| c.zs_list.as_ref(),
             |c, v| c.zs_list = Some(v),
         )
+    }
+
+    /// 线段列表（离线划分直算，未缓存；Python 消费入口）
+    #[getter]
+    fn xd_list(&self, py: Python) -> PyResult<Vec<Py<XD>>> {
+        self.get_xd_list()
+            .into_iter()
+            .map(|x| Py::new(py, x))
+            .collect()
     }
 
     /// 获取分型列表（属性，与 czsc 库兼容）
