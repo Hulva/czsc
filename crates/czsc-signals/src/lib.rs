@@ -35,6 +35,7 @@ pub mod cat {
 }
 pub mod params;
 pub mod registry;
+pub mod strict;
 
 #[signal_module(category = "kline")]
 pub mod tas {

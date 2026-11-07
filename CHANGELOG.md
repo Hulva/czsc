@@ -11,6 +11,23 @@
 
 ### Added
 
+- **旧信号键 strict 校验器（优化 #9）**：PR #368 的 34 项 k3 破坏性迁移
+  不提供旧键别名——旧策略条件（signals_all/any/not）解析合法但**永远
+  不再匹配**新输出，策略照常运行而无人察觉。本次把失配变成显式可诊断：
+  ①`czsc-signals::strict` 规则化校验器（无需硬编码迁移表——迁移模式统一
+  为「旧 k3 缺版本后缀」或「k3 版本与注册版本不一致」）：模板占位符
+  通配匹配（k2+k3 双段）定位注册信号，版本对照产出 `OldKeyVersion`
+  （含完整替换键建议）/`UnknownSignal`（近似候选）/`FormatError` 三类
+  诊断；②Python 工具 `czsc._native.validate_signal_keys(keys) ->
+  list[dict]` 与 `strict_signal_keys_enabled()`；③严格门禁：环境变量
+  `CZSC_STRICT_SIGNAL_KEYS=1` 时 `compile_events` 遇旧键/坏键直接报错
+  （fail-loud），默认关闭保持向后兼容（旧键静默失配现状由文档承担）。
+  实现细节：版本数字串阈值 ≥6 位（`BUY1` 尾部 1 是名字不是版本）；
+  trader 模板 k2 常为双频占位符（`{freq1}_{freq2}_...`）必须 k2+k3
+  双匹配防全通配抢答。测试：signals 5 例（BUY1 缺版本→建议
+  BUY1V221126 完整键、通道V230507→V230508、健康键含 `#` 占位符渲染、
+  格式错/未知、批量去重聚合）+ trader 3 例（strict 炸旧键/放行健康键/
+  默认容忍）。signals 50 绿（+5）、trader 41 绿（+3）。
 - **子级别背驰信号 `cxt_sub_level_bc_V261108`（优化 #8，fork 新增）**：
   cxt 家族新增结构信号——以最近有效中枢（#1 过滤后 ≥3 笔）为锚，复用
   `zdy_macd_bc_V230422` 的 MACD 面积口径作为次级别力度代理：进段 =
