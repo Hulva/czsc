@@ -193,10 +193,19 @@ pub fn remove_include(
     k2: &NewBar,
     k3: RawBar,
 ) -> Result<(bool, NewBar), AnalyzeErorr> {
-    // 根据k1和k2的high确定direction
+    // 根据k1和k2的high确定direction；等高时退化用low判定（优化 #5：
+    // 此前 k1.high==k2.high 直接跳过包含处理——平顶/平底处包含关系泄漏
+    // 进分型判定，假分型假笔由此漏入，而等高位置恰是 A 股最情绪化处）。
+    // 完全等价（high、low 全等）保持跳过：k2 无新极值、无趋势信息。
     let direction = if k1.high < k2.high {
         Direction::Up
     } else if k1.high > k2.high {
+        Direction::Down
+    } else if k1.low < k2.low {
+        // 平顶 + 低点抬升 → 向上趋势
+        Direction::Up
+    } else if k1.low > k2.low {
+        // 平顶 + 低点下降 → 向下趋势
         Direction::Down
     } else {
         return Ok((false, NewBar::new_from_raw(&k3)));

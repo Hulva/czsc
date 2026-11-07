@@ -28,12 +28,16 @@ pub fn gen_bars(seed: u64, n: usize, vol: f64, drift: f64) -> Vec<RawBar> {
                 .wrapping_add(1442695040888963407);
             let r2 = ((state >> 33) as f64) / ((u64::MAX >> 33) as f64); // [0,1)
 
-            price = (price + r1 * vol + drift).max(1.0);
-            let spread = (vol * (0.3 + 0.7 * r2)).max(0.01);
+            // 价格量化到 0.01（A 股最小变动价位）：离散档位下平顶/平底/
+            // 一字板是常态而非零概率事件——#5 等高盲区正是离散价格形态，
+            // 连续浮点造数永远模拟不出来（#5 修复时基线全绿暴露的缺口）
+            let q = |x: f64| (x * 100.0).round() / 100.0;
+            price = q((price + r1 * vol + drift).max(1.0));
+            let spread = q((vol * (0.3 + 0.7 * r2)).max(0.01));
             let close = price;
-            let open = (price - r1 * spread * 0.5).max(0.5);
-            let high = close.max(open) + spread;
-            let low = (close.min(open) - spread).max(0.01);
+            let open = q((price - r1 * spread * 0.5).max(0.5));
+            let high = q(close.max(open) + spread);
+            let low = q((close.min(open) - spread).max(0.01));
 
             RawBarBuilder::default()
                 .symbol(symbol.clone())
