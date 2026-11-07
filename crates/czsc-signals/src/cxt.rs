@@ -1,5 +1,6 @@
 use crate::types::TaCache;
 use crate::params::ParamView;
+use crate::zdy::snapshot_macd_values_from_raw_bars;
 use crate::utils::cxt::{
     calc_bi_status_values, check_first_buy, check_first_sell, fx_has_zs, fx_power_str,
     fx_raw_bars, get_zs_seq, raw_bar_lower, raw_bar_upper, rebuild_ubi, ubi_raw_bars,
@@ -14,6 +15,7 @@ use crate::utils::ta::{
     ma_snapshot_value, macd_snapshot_field_value, update_ma_cache, update_macd_cache, MacdField,
 };
 use czsc_signal_macros::signal;
+use czsc_core::analyze::utils::get_valid_zs_seq;
 use czsc_core::analyze::CZSC;
 use czsc_core::objects::bar::RawBar;
 use czsc_core::objects::bi::BI;
@@ -2965,4 +2967,134 @@ pub fn cxt_overlap_v240612(c: &CZSC, params: &ParamView, _cache: &mut TaCache) -
         }
     }
     make_kline_signal_v2(&k1, &k2, k3, v1, v2)
+}
+
+
+/// cxt_sub_level_bc_V261108：子级别背驰信号（优化 #8，fork 新增）
+///
+/// 参数模板：`"{freq}_D{di}T{th}次级背驰_BS辅助V261108"`
+///
+/// 信号逻辑（以最近有效中枢为锚，复用 `zdy_macd_bc_V230422` 的 MACD
+/// 面积口径作为次级别力度代理）：
+/// 1. 取 `get_valid_zs_seq` 的最后一个中枢（#1 过滤后 >=3 笔）；
+/// 2. 进段 = 中枢首笔（驱动笔）；出段 = 成员中创出中枢 GG/DD 的同向极值笔
+///    （get_zs_seq 会把创新高/低的离开笔吞进成员，出段在成员内取）；
+/// 3. 出段与进段同向（趋势背驰比较隔中枢体的同向两段）且间隔 >=2 笔；
+/// 4. 出段 MACD 同号柱面积 <= 进段面积 x th% 判定背驰：
+///    向上离开创新高 -> 顶背驰；向下离开创新低 -> 底背驰。
+///
+/// 信号列表示例：
+/// - `Signal('60分钟_D1T50次级背驰_BS辅助V261108_顶背驰_8笔_任意_0')`
+/// - `Signal('60分钟_D1T50次级背驰_BS辅助V261108_底背驰_7笔_任意_0')`
+///
+/// 参数说明：
+/// - `di`：保留位（对齐家族参数面），默认 `1`；
+/// - `th`：出段面积相对进段面积的百分比阈值，默认 `50`。
+#[signal(
+    category = "kline",
+    name = "cxt_sub_level_bc_V261108",
+    template = "{freq}_D{di}T{th}次级背驰_BS辅助V261108",
+    opcode = "CxtSubLevelBcV261108",
+    param_kind = "CxtSubLevelBc"
+)]
+pub fn cxt_sub_level_bc_v261108(c: &CZSC, params: &ParamView, cache: &mut TaCache) -> Vec<Signal> {
+    let _di = get_usize_param(params, "di", 1);
+    let th = get_usize_param(params, "th", 50) as f64;
+    let k1 = c.freq.to_string();
+    let k2 = format!("D1T{}次级背驰", th as i32);
+    let k3 = "BS辅助V261108";
+
+    let finished = c.get_finished_bis();
+    if finished.len() < 7 {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    }
+    let zss = get_valid_zs_seq(&finished);
+    let Some(zs) = zss.last() else {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    };
+    // 锚定（对齐 get_zs_seq 成员语义）：中枢会把创新高/新低的离开笔
+    // 吞进成员（up 笔 high >= zd 即并入），因此——
+    //   进段 = 中枢首笔（驱动进入中枢的笔，方向 = sdir）；
+    //   出段 = 成员中创出 gg 的 Up 笔 / dd 的 Down 笔（取最后一根），
+    //   必须与进段同向（趋势背驰比较隔中枢体的同向两段）且隔 >=2 笔。
+    let bi_in = &zs.bis[0];
+    let idx_out = zs
+        .bis
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| {
+            let apex = if b.direction == Direction::Up {
+                (b.get_high() - zs.gg).abs() < 1e-9
+            } else {
+                (b.get_low() - zs.dd).abs() < 1e-9
+            };
+            apex && b.direction == bi_in.direction && *i >= 3
+        })
+        .map(|(i, _)| i)
+        .next_back();
+    let Some(idx_out) = idx_out else {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    };
+    let bi_out = &zs.bis[idx_out];
+
+    // MACD 面积口径（复用 zdy_macd_bc_V230422）：笔内同号柱求和，符号随方向
+    let cache_key = "MACD12#26#9";
+    update_macd_cache(c, cache_key, 12, 26, 9, cache);
+    let mc = cache.macd.get(cache_key).unwrap();
+    let id_to_idx: HashMap<i32, usize> = c
+        .bars_raw
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
+    let mut overrides = HashMap::new();
+    let in_raw = bi_in.get_raw_bars();
+    let out_raw = bi_out.get_raw_bars();
+    let in_vals = snapshot_macd_values_from_raw_bars(
+        c,
+        mc,
+        &id_to_idx,
+        &in_raw[1..in_raw.len().saturating_sub(1)],
+        12,
+        26,
+        9,
+        MacdField::Macd,
+        &mut overrides,
+    );
+    let out_vals = snapshot_macd_values_from_raw_bars(
+        c,
+        mc,
+        &id_to_idx,
+        &out_raw[1..out_raw.len().saturating_sub(1)],
+        12,
+        26,
+        9,
+        MacdField::Macd,
+        &mut overrides,
+    );
+    if in_vals.is_empty() || out_vals.is_empty() {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    }
+    let (a_in, a_out) = if bi_in.direction == Direction::Up {
+        (
+            in_vals.iter().copied().filter(|x| *x > 0.0).sum::<f64>(),
+            out_vals.iter().copied().filter(|x| *x > 0.0).sum::<f64>(),
+        )
+    } else {
+        (
+            in_vals.iter().copied().filter(|x| *x < 0.0).sum::<f64>(),
+            out_vals.iter().copied().filter(|x| *x < 0.0).sum::<f64>(),
+        )
+    };
+    // 出段力度衰减到阈值内 => 背驰
+    if a_out > a_in * th / 100.0 {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    }
+    let n = idx_out + 1;
+    let label = if bi_out.direction == Direction::Up {
+        "顶背驰"
+    } else {
+        "底背驰"
+    };
+    make_kline_signal_v2(&k1, &k2, k3, label, &format!("{}笔", n))
 }
