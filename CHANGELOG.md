@@ -11,6 +11,8 @@
 
 ### Added
 
+- **段级一买 T1 信号引擎（HULV-88 门2）**：`analyze/seg_bsp.rs` + `objects/seg_bsp.rs`——在 XD 之上以特征序列法再做一层分段（段段），镜像 chan.py `ZSList` normal 算法构造段中枢（≥2 反向段区间重叠成种、区间固定、in_range 并入、相邻重叠合并），评估 `treat_bsp1` 五门（尾部关系/跨度>2/峰值门（对 `zs.bi_out`）/破位门/slope 背驰 divergence_rate=0.9），并对**虚段段**（最后确认段段之后的尾部，方向=首线、离开线=末条同向线）执行同门评估——镜像 chan.py 对 `seg_list[last_sure_seg_idx:]` 含虚段迭代的语义，是事件密度主来源。Python 面：`CZSC.seg_bsp1_list`（离线直算）、`SegBSP`（dt/seg_sdt/is_buy/divergence_rate/zs_low/zs_high，注册进 `_native` 单一出口 + stub 重生成）；XD 补 `direction/high/low/len_bis` getters 供对账诊断。文档化偏差（分段相位错位/中枢按段段隔离/slope 跨度用原始K线数/笔级评估粒度）见模块头注释。测试：单测 8/8（段段划分/中枢构造/T1 正例/背驰负例/无中枢负例/虚段正负例）+ 集成 2/2，clippy 零警告。全宇宙验证（5,167 股逐日重放、4,111 首现事件）与裁决报告见 lquant 侧 `chanlun-segbsp-gate2-20261204.md`：episode 级质量 +1.28% vs chan.py 参照 +2.70%（Δ-1.42pp CI[-2.03,-0.83]）——门2 质量对等 FAIL，实现保留为可迭代资产。
+
 - **旧信号键 strict 校验器（优化 #9）**：PR #368 的 34 项 k3 破坏性迁移
   不提供旧键别名——旧策略条件（signals_all/any/not）解析合法但**永远
   不再匹配**新输出，策略照常运行而无人察觉。本次把失配变成显式可诊断：

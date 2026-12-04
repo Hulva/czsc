@@ -7,6 +7,7 @@ use crate::objects::{
     freq::Freq,
     fx::FX,
     mark::Mark,
+    seg_bsp::SegBSP,
     xd::XD,
 };
 use derive_builder::Builder;
@@ -20,6 +21,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use utils::{check_bi, check_fxs, remove_include};
 pub mod errors;
+pub mod seg_bsp;
 pub mod segment;
 pub mod utils;
 
@@ -358,6 +360,12 @@ impl CZSC {
     /// 尾部未确认段不输出。
     pub fn get_xd_list(&self) -> Vec<XD> {
         segment::build_xd_list(&self.get_finished_bis())
+    }
+
+    /// 段级一买（T1）列表（HULV-88 门2：chan.py seg-bsp1 段版规则移植，A 路线）。
+    /// 规则口径与文档化偏差见 `analyze::seg_bsp` 模块头注释。
+    pub fn get_seg_bsp1_list(&self) -> Vec<SegBSP> {
+        seg_bsp::detect_seg_bsp1(&self.get_xd_list())
     }
 
     /// 更新分析结果
@@ -784,6 +792,15 @@ impl CZSC {
     #[getter]
     fn xd_list(&self, py: Python) -> PyResult<Vec<Py<XD>>> {
         self.get_xd_list()
+            .into_iter()
+            .map(|x| Py::new(py, x))
+            .collect()
+    }
+
+    /// 段级一买列表（T1，离线直算未缓存；HULV-88 门2 Python 消费入口）
+    #[getter]
+    fn seg_bsp1_list(&self, py: Python) -> PyResult<Vec<Py<SegBSP>>> {
+        self.get_seg_bsp1_list()
             .into_iter()
             .map(|x| Py::new(py, x))
             .collect()

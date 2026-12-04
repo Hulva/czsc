@@ -177,6 +177,7 @@ pub fn register(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BI>()?;
     m.add_class::<ZS>()?;
     m.add_class::<crate::objects::xd::XD>()?;
+    m.add_class::<crate::objects::seg_bsp::SegBSP>()?;
 
     // Signal / Event / Position
     m.add_class::<PySignal>()?;

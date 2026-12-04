@@ -68,6 +68,30 @@ impl XD {
         create_naive_pandas_timestamp(py, self.edt)
     }
 
+    /// 段方向（HULV-88 门2 对账/诊断用）
+    #[getter]
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// 段区间高点（含区间内所有笔）
+    #[getter]
+    pub fn high(&self) -> f64 {
+        self.high
+    }
+
+    /// 段区间低点
+    #[getter]
+    pub fn low(&self) -> f64 {
+        self.low
+    }
+
+    /// 段内笔数
+    #[getter]
+    pub fn len_bis(&self) -> usize {
+        self.bis.len()
+    }
+
     pub fn __repr__(&self) -> String {
         let dir = match self.direction {
             Direction::Up => "向上",
