@@ -110,7 +110,10 @@ def test_zs_symmetry_and_trend_functions_on_non_empty_bis() -> None:
 def test_czsc_zs_list_matches_finished_bis_analysis() -> None:
     df = generate_symbol_kines("000001", "30分钟", sdt="20240101", edt="20240201", seed=42)
     c = CZSC(format_standard_kline(df, Freq.F30))
-    expected = get_zs_seq(c.finished_bis)
+    # f00c016 起 zs_list getter 改走 get_valid_zs_seq(≥3 笔,过滤 get_zs_seq
+    # 末尾 1~2 笔种子假中枢);get_zs_seq 刻意保留种子生长语义(cxt 消费者依赖)。
+    # get_valid_zs_seq 未导出 Python 侧,预期取其 ≥3 笔子集即可对齐。
+    expected = [zs for zs in get_zs_seq(c.finished_bis) if len(zs.bis) >= 3]
     assert len(c.zs_list) == len(expected)
     assert [len(zs.bis) for zs in c.zs_list] == [len(zs.bis) for zs in expected]
 
