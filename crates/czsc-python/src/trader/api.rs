@@ -1639,7 +1639,8 @@ pub fn validate_signal_keys<'py>(
     Ok(out)
 }
 
-/// 环境变量 CZSC_STRICT_SIGNAL_KEYS 严格门禁是否生效（优化 #9）。
+/// 旧信号键严格门禁是否生效——默认开启，显式 CZSC_STRICT_SIGNAL_KEYS=0 关闭
+/// （优化 #9；HULV-110 翻转默认）。
 #[pyfunction]
 pub fn strict_signal_keys_enabled() -> bool {
     czsc_signals::strict::strict_mode_enabled()

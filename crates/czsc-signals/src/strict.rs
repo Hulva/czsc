@@ -8,8 +8,9 @@
 //!
 //! 用法：
 //! - 主动诊断：`validate_signal_keys(&["...旧键..."])` 返回问题清单与建议新键；
-//! - 严格门禁：环境变量 `CZSC_STRICT_SIGNAL_KEYS=1` 时，event 编译遇到
-//!   问题键直接报错（fail-loud），默认关闭仅记录工具可用。
+//! - 严格门禁：**默认开启**（HULV-110，2026-12-20 华滤定案）——event 编译
+//!   遇到问题键直接报错（fail-loud）；显式设置 `CZSC_STRICT_SIGNAL_KEYS=0`
+//!   可整体关闭（兼容逃生门）。
 
 use crate::registry::{SIGNAL_REGISTRY, TRADER_SIGNAL_REGISTRY};
 use czsc_core::objects::signal::Signal;
@@ -36,11 +37,12 @@ pub struct KeyIssue {
     pub suggestion: String,
 }
 
-/// strict 门禁是否开启（`CZSC_STRICT_SIGNAL_KEYS` 非 0/空即开）。
+/// strict 门禁是否开启：**默认开启**（HULV-110，2026-12-20 定案），仅显式
+/// 设置 `CZSC_STRICT_SIGNAL_KEYS=0` 时关闭（兼容逃生门）。
 pub fn strict_mode_enabled() -> bool {
     std::env::var("CZSC_STRICT_SIGNAL_KEYS")
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false)
+        .map(|v| v != "0")
+        .unwrap_or(true)
 }
 
 /// 提取尾部版本数字串（`BS辅助V230422` -> Some("230422")，`BUY1` -> None）。

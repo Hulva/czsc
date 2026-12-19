@@ -41,6 +41,6 @@ CZSC（缠中说禅技术分析工具）：Rust + Python 混合量化库。缠�
 
 ## Known pitfalls
 
-- 旧信号键（k3 缺版本后缀或版本号与注册版本不一致）能解析但永不匹配新输出；用 `czsc._native.validate_signal_keys(keys)` 或 `CZSC_STRICT_SIGNAL_KEYS=1` 让失配显式报错。
+- 旧信号键（k3 缺版本后缀或版本号与注册版本不一致）严格门禁**默认开启**（HULV-110）：事件编译遇旧键直接报错；迁移前用 `czsc._native.validate_signal_keys(keys)` 诊断，临时兼容可显式设 `CZSC_STRICT_SIGNAL_KEYS=0`。
 
 <!-- /bmad:context -->

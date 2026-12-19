@@ -13,6 +13,12 @@
 本迁移纳入维护者于 2026-10-15 明确选择的 **1.0.2**，未撤回迁移、增加旧键别名或双协议。
 版本号仍为 1.x 不代表旧策略可直接升级；以下迁移与历史数据重建要求保持有效。
 
+> ⚠️ **严格门禁默认开启（HULV-110，2026-12-20）**：`CZSC_STRICT_SIGNAL_KEYS`
+> 未设置即生效——策略条件（`signals_all`/`signals_any`/`signals_not`）遇下表
+> 旧键/坏键在事件编译时直接报错，不再静默失配。升级前先跑
+> `czsc._native.validate_signal_keys(keys)` 逐键诊断迁移；确需临时保持旧行为，
+> 显式设置 `CZSC_STRICT_SIGNAL_KEYS=0`（兼容逃生门）。
+
 函数注册名、调用参数和公开 API 不变。旧无版本键及通道旧版本键不提供静默别名，
 反解析不再接受这些旧键，旧策略条件也不会匹配新输出。请更新 Event/Position/策略的
 `signals_all`、`signals_any`、`signals_not`、保存的信号字符串、过滤器及缓存；需要

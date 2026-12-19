@@ -21,15 +21,15 @@
   通配匹配（k2+k3 双段）定位注册信号，版本对照产出 `OldKeyVersion`
   （含完整替换键建议）/`UnknownSignal`（近似候选）/`FormatError` 三类
   诊断；②Python 工具 `czsc._native.validate_signal_keys(keys) ->
-  list[dict]` 与 `strict_signal_keys_enabled()`；③严格门禁：环境变量
-  `CZSC_STRICT_SIGNAL_KEYS=1` 时 `compile_events` 遇旧键/坏键直接报错
-  （fail-loud），默认关闭保持向后兼容（旧键静默失配现状由文档承担）。
+  list[dict]` 与 `strict_signal_keys_enabled()`；③严格门禁：`compile_events`
+  遇旧键/坏键直接报错（fail-loud）——原设计为 `CZSC_STRICT_SIGNAL_KEYS=1`
+  显式开启，经 HULV-110 定案（2026-12-20）翻转为**默认开启**，见下文 Changed。
   实现细节：版本数字串阈值 ≥6 位（`BUY1` 尾部 1 是名字不是版本）；
   trader 模板 k2 常为双频占位符（`{freq1}_{freq2}_...`）必须 k2+k3
   双匹配防全通配抢答。测试：signals 5 例（BUY1 缺版本→建议
   BUY1V221126 完整键、通道V230507→V230508、健康键含 `#` 占位符渲染、
   格式错/未知、批量去重聚合）+ trader 3 例（strict 炸旧键/放行健康键/
-  默认容忍）。signals 50 绿（+5）、trader 41 绿（+3）。
+  默认拒绝+`=0` 逃生门三态）。signals 50 绿（+5）、trader 41 绿（+3）。
 - **子级别背驰信号 `cxt_sub_level_bc_V261108`（优化 #8，fork 新增）**：
   cxt 家族新增结构信号——以最近有效中枢（#1 过滤后 ≥3 笔）为锚，复用
   `zdy_macd_bc_V230422` 的 MACD 面积口径作为次级别力度代理：进段 =
@@ -127,6 +127,19 @@
   index panic 崩溃，倒序K线被静默吞掉（bis=0 不报错）；Python 侧
   `CZSC(bars)` / `CZSC.from_dataframe` 对非法输入统一抛 `ValueError` 并带
   定位信息（第几根、什么字段）。vol/amount 刻意不校验（指数/停牌K线合法填 0）。
+- **旧信号键严格门禁默认开启（HULV-110，2026-12-20 华滤定案）**：
+  `CZSC_STRICT_SIGNAL_KEYS` 语义翻转——未设置即严格：`compile_events` 遇
+  旧迁移键/格式坏键直接报错（fail-loud），「解析成功但永不匹配」的静默
+  失配现状终止；显式 `=0` 为兼容逃生门（恢复 1.0.x 静默行为），`0` 以外
+  取值一律严格。口径与 1.0.2 维护者例外一致（行为变化优先于 SemVer
+  惯例，华滤已认可先例，见 docs/release_checklist.md）。升级建议：先
+  `czsc._native.validate_signal_keys(keys)` 逐键诊断并迁移，再上线；
+  过渡期可临时设 `=0` 保持旧行为。`strict_mode_enabled()`（Rust）与
+  `strict_signal_keys_enabled()`（Python）随默认翻转；34 项迁移表、
+  `validate_signal_keys()` 诊断 API、注册模板不变。测试：trader「默认
+  容忍」用例改为「默认拒绝」并新增 `=0` 逃生门三态用例（env 进程级，
+  单用例串行覆盖默认拒绝/=0 放行/清理复拒，防并行 set_var 竞态）；
+  signals strict 5 例不变。
 
 ## [1.0.2] — 待发布
 

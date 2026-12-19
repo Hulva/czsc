@@ -46,7 +46,8 @@ pub fn compile_events(positions: &[Position]) -> CompiledEventPlan {
 
 /// 带显式 strict 开关的事件编译（优化 #9）：strict=true 时旧迁移键
 /// （解析合法但永远不匹配新输出）与格式坏键直接 panic（fail-loud），
-/// 由 `compile_events` 按 CZSC_STRICT_SIGNAL_KEYS 环境变量启用。
+/// 由 `compile_events` 按 CZSC_STRICT_SIGNAL_KEYS 环境变量启用
+/// （默认开启，显式 `=0` 关闭——HULV-110）。
 pub fn compile_events_with(positions: &[Position], strict: bool) -> CompiledEventPlan {
     let mut key_ids = BTreeMap::new();
     let mut by_position = BTreeMap::new();
@@ -141,7 +142,7 @@ mod tests {
 
 #[cfg(test)]
 mod strict_tests {
-    use super::compile_events_with;
+    use super::{compile_events, compile_events_with};
     use czsc_core::objects::position::Position;
     use std::panic;
 
@@ -183,11 +184,25 @@ mod strict_tests {
     }
 
     #[test]
-    fn default_mode_tolerates_old_key_silently() {
-        // 默认（非 strict）行为保持向后兼容：旧键不炸（但也不匹配——
-        // 这正是 #9 文档化的静默失配现状，strict 是自愿开启的升级路径）
+    fn default_strict_on_with_env0_escape_hatch() {
+        // HULV-110（2026-12-20 定案）：strict 门禁默认开启——旧迁移键从
+        // 静默失配变为 fail-loud；CZSC_STRICT_SIGNAL_KEYS=0 为显式逃生门。
+        // 环境变量是进程级的：三态串行收进单用例自设自清；本二进制其余
+        // 用例不读写该变量（健康键或显式 bool），并行安全（test_bi_algo
+        // 先例：避免跨用例 set_var 竞态）。
+        // SAFETY：单用例内自设自清，竞态面见上方用例头注释。
+        unsafe { std::env::remove_var("CZSC_STRICT_SIGNAL_KEYS") };
         let pos = pos_with_keys(&["30分钟_D1B_BUY1_任意_任意_任意_0"]);
-        let plan = compile_events_with(std::slice::from_ref(&pos), false);
-        assert!(!plan.by_position.is_empty());
+        // ① 默认（未设置环境变量）：旧键显式报错，不再静默容忍
+        let r = panic::catch_unwind(|| compile_events(std::slice::from_ref(&pos)));
+        assert!(r.is_err(), "默认 strict 开启：旧键 BUY1 必须显式报错");
+        // ② 显式 =0：逃生门放行（向后兼容出口，恢复旧静默行为）
+        unsafe { std::env::set_var("CZSC_STRICT_SIGNAL_KEYS", "0") };
+        let plan = compile_events(std::slice::from_ref(&pos));
+        assert!(!plan.by_position.is_empty(), "=0 显式关闭：旧键静默放行");
+        unsafe { std::env::remove_var("CZSC_STRICT_SIGNAL_KEYS") };
+        // ③ 清理后回到默认：恢复拒绝
+        let r = panic::catch_unwind(|| compile_events(std::slice::from_ref(&pos)));
+        assert!(r.is_err(), "清除环境变量后应回到默认拒绝");
     }
 }
