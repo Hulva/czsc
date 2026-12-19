@@ -23,10 +23,10 @@
 //!      前一段；
 //!    - 事件 = 离开段（段段末段）；买点 = 末段方向向下；T1P（盘整背驰）路径不在本实现范围；
 //! 4. **虚段段评估**（密度主来源）：镜像 `cal_seg_bs1point` 对
-//!     `seg_list[last_sure_seg_idx:]` 含虚段的迭代——最后确认段段之后的尾部
-//!     按虚段段评估（方向 = 尾部首线，离开线 = 尾部最后一条同向线）。首次出现
-//!     事件大多产自未确认结构、后续随结构演化消失，与 chan.py 96-97% 的信号
-//!     消失率同构，属口径而非缺陷；
+//!    `seg_list[last_sure_seg_idx:]` 含虚段的迭代——最后确认段段之后的尾部
+//!    按虚段段评估（方向 = 尾部首线，离开线 = 尾部最后一条同向线）。首次出现
+//!    事件大多产自未确认结构、后续随结构演化消失，与 chan.py 96-97% 的信号
+//!    消失率同构，属口径而非缺陷；
 //! 5. **slope 度量**：`(段高−段低)/段高/段跨度`——chan.py `CSeg.Cal_MACD_slope`
 //!    端点等价式（向上除以终点高、向下除以起点高，两者皆 = 段高）。
 //!
@@ -314,10 +314,9 @@ pub fn detect_seg_bsp1(xds: &[XD]) -> Vec<SegBSP> {
         if let Some(end) = (tail_start..xds.len())
             .rev()
             .find(|&j| xds[j].direction == dir)
+            && let Some(e) = eval_segseg_t1(xds, tail_start, end)
         {
-            if let Some(e) = eval_segseg_t1(xds, tail_start, end) {
-                out.push(e);
-            }
+            out.push(e);
         }
     }
     out
