@@ -118,6 +118,70 @@ jobs:
         fi
 
   # ------------------------------------------------------------------
+  # 1.2) Rust python-feature tests — 治「0 passed 假绿」。
+  #
+  #      test_getter_cache.rs / test_input_validation.rs /
+  #      test_zs_seed_filter.rs / test_python_enum_extraction.rs 均挂
+  #      `#![cfg(feature = "python")]`：默认 per-crate 通道（rust-tests）
+  #      把它们编译成零条测试，日志 "0 passed" 看着像绿；Python 矩阵
+  #      只经 maturin + pytest 兜 Python 面。Rust 面回归（getter 缓存
+  #      逐位一致/失效语义、入参校验、zs seed 过滤、枚举提取）只有
+  #      本通道跑得到（2026-12-20 本地实跑基线：171 passed，其中
+  #      gated 4 文件共 20 条）。
+  #
+  #      czsc-signals / czsc-trader 的 python feature 只转发
+  #      czsc-core/python，自身无 feature 门测试（grep 实查
+  #      2026-12-20），故 -p czsc-core 即全覆盖。
+  #
+  #      独立 job：失败不影响其它 lane 判定。
+  # ------------------------------------------------------------------
+  rust-python-feature-tests:
+    name: Rust tests (--features python)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+    - name: Free disk space on runner
+      # 同 rust-tests：czsc-core 依赖 polars 重链，先腾盘再编。
+      uses: jlumbroso/free-disk-space@main
+      with:
+        tool-cache: false
+        android: true
+        dotnet: true
+        haskell: true
+        large-packages: false
+        swap-storage: false
+
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+
+    - name: Set up Python (supported range 3.10–3.13)
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: cargo test czsc-core --features python
+      run: |
+        set -euo pipefail
+        export PYO3_PYTHON=$(which python3)
+        # pyo3 会把 libpython 以 DT_NEEDED 链进测试二进制，而 setup-python
+        # 的解释器 lib 目录不在默认加载路径上——本地 uv python 实测同款坑
+        # （缺 LD_LIBRARY_PATH 时运行报 libpython3.12.so.1.0 找不到）。
+        # LIBDIR 取法对 setup-python 与 uv 两种布局都成立。
+        export LD_LIBRARY_PATH="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'):${LD_LIBRARY_PATH:-}"
+        cargo test -p czsc-core --features python --no-fail-fast 2>&1 | tee /tmp/py-feature-tests.log
+        # 防「0 passed 假绿」复发：feature 门若失效，gated 测试二进制不会被
+        # 编译运行，这里显式报警而不是让 "0 passed" 冒充绿。
+        grep -q "Running tests/test_getter_cache" /tmp/py-feature-tests.log \
+          || { echo '::error::python feature 门失效——test_getter_cache 未被编译/运行，请检查 #![cfg(feature = "python")] 门'; exit 1; }
+
+  # ------------------------------------------------------------------
   # 2) Python test matrix — single abi3 wheel covers 3.10/3.11/3.12/3.13.
   #     Each Python version installs the project (which triggers maturin
   #     to build czsc._native against that interpreter), then runs pytest.
