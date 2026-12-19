@@ -1,7 +1,7 @@
 """
-从 rs_czsc Rust 源码提取信号函数文档，为每个信号生成独立 markdown 文件。
+从 czsc Rust 源码提取信号函数文档，为每个信号生成独立 markdown 文件。
 
-用法: python extract_signal_docs.py <rs_czsc_signals_src_dir> <output_references_dir>
+用法: python extract_signal_docs.py <czsc_signals_src_dir> <output_references_dir>
 
 示例:
     python extract_signal_docs.py crates/czsc-signals/src .claude/skills/signal-functions/references

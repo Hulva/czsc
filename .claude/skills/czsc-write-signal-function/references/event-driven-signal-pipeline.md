@@ -1,4 +1,4 @@
-# Event-Driven Signal Pipeline (rs_czsc)
+# Event-Driven Signal Pipeline (czsc)
 
 ## 1. 总体调用链
 
