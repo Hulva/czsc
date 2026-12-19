@@ -11,12 +11,6 @@
   <a href="#快速开始">快速开始</a> · <a href="https://s0cqcxuy3p.feishu.cn/wiki/wikcn3gB1MKl3ClpLnboHM1QgKf">项目文档</a> · <a href="#使用案例">使用案例</a> · <a href="#交流与延伸阅读">交流与关注</a>
 </p>
 
-<a href="https://quant.shengkezhi.com/"><img src="docs/images/skz-research-banner.png" alt="胜可知 · AI 辅助量化研究：内测邀请码 6293WHZ96DZ82MEJ，注册领取 500 元额度，具体规则以平台页面为准" width="100%"></a>
-
-**内测邀请码：`6293WHZ96DZ82MEJ`** · [新手路线](https://docs.shengkezhi.com/new-user-roadmap) · [研究方法](https://docs.shengkezhi.com/research-methodology) · [使用案例](https://s0cqcxuy3p.feishu.cn/minutes/obcn6m8m44515zvn24ltmu3y) · [产品介绍](https://www.shengkezhi.com/)
-
-<a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=0bak668e-7617-452c-b935-94d2c209e6cf"><img src="docs/images/feishu-community-banner.png" alt="加入 CZSC 飞书交流群：交流缠论结构、信号开发与策略研究实践，点击图片加入" width="100%"></a>
-
 ---
 
 CZSC 是面向缠论分析与量化研究的开源工具：从 K 线出发，识别分型、笔与中枢，组织多周期信号，并连接策略回测与可视化。
@@ -294,6 +288,12 @@ uv run ruff check czsc/ tests/
 | [czsc_skills](https://github.com/zengbin93/czsc_skills) | CZSC 相关技能 | 按需使用 |
 
 ## 交流与延伸阅读
+
+<a href="https://quant.shengkezhi.com/"><img src="docs/images/skz-research-banner.png" alt="胜可知 · AI 辅助量化研究：内测邀请码 6293WHZ96DZ82MEJ，注册领取 500 元额度，具体规则以平台页面为准" width="100%"></a>
+
+**内测邀请码：`6293WHZ96DZ82MEJ`** · [新手路线](https://docs.shengkezhi.com/new-user-roadmap) · [研究方法](https://docs.shengkezhi.com/research-methodology) · [使用案例](https://s0cqcxuy3p.feishu.cn/minutes/obcn6m8m44515zvn24ltmu3y) · [产品介绍](https://www.shengkezhi.com/)
+
+<a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=0bak668e-7617-452c-b935-94d2c209e6cf"><img src="docs/images/feishu-community-banner.png" alt="加入 CZSC 飞书交流群：交流缠论结构、信号开发与策略研究实践，点击图片加入" width="100%"></a>
 
 欢迎关注微信公众号 **「胜可知QUANT」**，交流量化研究方法、策略复现与 AI 辅助投研实践。
 
