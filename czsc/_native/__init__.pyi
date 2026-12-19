@@ -26,7 +26,9 @@ __all__ = [
     "Pos",
     "Position",
     "RawBar",
+    "SegBSP",
     "Signal",
+    "XD",
     "ZS",
     "check_bi",
     "check_fx",
@@ -256,6 +258,19 @@ class CZSC:
     def zs_list(self) -> builtins.list[ZS]:
         r"""
         基于已完成笔计算的中枢序列。
+        
+        只返回至少 3 笔构成的中枢（缠论定义）；`get_zs_seq` 末尾的 1~2 笔
+        种子对象被过滤，不下发到 API 层。
+        """
+    @property
+    def xd_list(self) -> builtins.list[XD]:
+        r"""
+        线段列表（离线划分直算，未缓存；Python 消费入口）
+        """
+    @property
+    def seg_bsp1_list(self) -> builtins.list[SegBSP]:
+        r"""
+        段级一买列表（T1，离线直算未缓存；HULV-88 门2 Python 消费入口）
         """
     @property
     def fx_list(self) -> builtins.list[FX]:
@@ -294,9 +309,9 @@ class CZSC:
         最后一笔延伸情况（与 czsc 库兼容）
         判断最后一笔是否在延伸中，True 表示延伸中
         """
-    def __new__(cls, bars_raw: typing.Sequence[RawBar], max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0) -> CZSC: ...
+    def __new__(cls, bars_raw: typing.Sequence[RawBar], max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> CZSC: ...
     @staticmethod
-    def from_dataframe(df_bytes: bytes, freq: Freq, max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0) -> CZSC:
+    def from_dataframe(df_bytes: bytes, freq: Freq, max_bi_num: builtins.int = 0, min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> CZSC:
         r"""
         直接从Arrow格式的DataFrame创建CZSC对象，避免中间转换
         这是高性能的批量创建接口，适用于大量数据的初始化
@@ -993,6 +1008,43 @@ class RawBar:
     def __richcmp__(self, other: RawBar, op: int) -> builtins.bool: ...
 
 @typing.final
+class SegBSP:
+    r"""
+    段级一买（T1）事件
+    """
+    @property
+    def dt(self) -> typing.Any:
+        r"""
+        事件时点
+        """
+    @property
+    def seg_sdt(self) -> typing.Any:
+        r"""
+        离开段起点时间
+        """
+    @property
+    def is_buy(self) -> builtins.bool:
+        r"""
+        是否买点
+        """
+    @property
+    def divergence_rate(self) -> builtins.float:
+        r"""
+        背驰率（出段 slope / 进段 slope）
+        """
+    @property
+    def zs_low(self) -> builtins.float:
+        r"""
+        段中枢下沿
+        """
+    @property
+    def zs_high(self) -> builtins.float:
+        r"""
+        段中枢上沿
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Signal:
     r"""
     Python可见的Signal包装器
@@ -1040,6 +1092,47 @@ class Signal:
     def to_string(self) -> builtins.str:
         r"""
         获取Signal的完整字符串表示
+        """
+
+@typing.final
+class XD:
+    r"""
+    线段
+    """
+    @property
+    def sdt(self) -> typing.Any:
+        r"""
+        段开始时间
+        """
+    @property
+    def edt(self) -> typing.Any:
+        r"""
+        段结束时间
+        """
+    @property
+    def direction(self) -> Direction:
+        r"""
+        段方向（HULV-88 门2 对账/诊断用）
+        """
+    @property
+    def high(self) -> builtins.float:
+        r"""
+        段区间高点（含区间内所有笔）
+        """
+    @property
+    def low(self) -> builtins.float:
+        r"""
+        段区间低点
+        """
+    @property
+    def len_bis(self) -> builtins.int:
+        r"""
+        段内笔数
+        """
+    def __repr__(self) -> builtins.str: ...
+    def set_cache(self, dict: dict) -> None:
+        r"""
+        就地缓存任意计算结果（对齐 BI/ZS 的 set_cache 语义）
         """
 
 @typing.final
@@ -1328,7 +1421,7 @@ class Market(enum.Enum):
 
     def __new__(cls, ob: typing.Any) -> Market: ...
 
-def check_bi(bars: typing.Sequence[NewBar], min_bi_len: builtins.int = 0) -> typing.Optional[BI]:
+def check_bi(bars: typing.Sequence[NewBar], min_bi_len: builtins.int = 0, bi_algo: builtins.str = 'new') -> typing.Optional[BI]:
     r"""
     对 `analyze::utils::check_bi` 的 Python 友好的薄 wrapper。
     丢弃未使用的剩余切片；Python 调用方只消费可选的 BI 值。

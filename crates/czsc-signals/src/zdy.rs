@@ -16,7 +16,7 @@ use czsc_core::objects::zs::ZS;
 use czsc_signal_macros::signal;
 use std::collections::HashMap;
 #[allow(clippy::too_many_arguments)]
-fn snapshot_macd_values_from_raw_bars(
+pub(crate) fn snapshot_macd_values_from_raw_bars(
     c: &CZSC,
     mc: &crate::types::MacdSeries,
     id_to_idx: &HashMap<i32, usize>,

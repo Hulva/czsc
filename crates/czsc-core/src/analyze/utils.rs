@@ -50,6 +50,20 @@ pub fn get_zs_seq(bis: &[BI]) -> Vec<ZS> {
     zs_list
 }
 
+/// 过滤后的中枢序列：只保留由至少 3 笔构成的中枢。
+///
+/// `get_zs_seq` 为让中枢能随后续笔"生长"，会给每个离开笔开一个 1 笔种子；
+/// 种子不满足缠论中枢"至少三段次级别走势重叠"的定义（ZS::is_valid 只校验
+/// 区间接触、不校验笔数，实测 2 笔对象也可能 is_valid=true）。对外 API
+/// （CZSC::zs_list）必须用本函数过滤；内部算法（如 cxt 信号）仍可直接
+/// 使用原始 `get_zs_seq`。
+pub fn get_valid_zs_seq(bis: &[BI]) -> Vec<ZS> {
+    get_zs_seq(bis)
+        .into_iter()
+        .filter(|z| z.bis.len() >= 3)
+        .collect()
+}
+
 /// 判断一组连续笔是否构成对称中枢。
 pub fn is_symmetry_zs(bis: &[BI], threshold: f64) -> bool {
     if bis.len() < 3 || bis.len().is_multiple_of(2) || !threshold.is_finite() || threshold < 0.0 {
@@ -179,10 +193,19 @@ pub fn remove_include(
     k2: &NewBar,
     k3: RawBar,
 ) -> Result<(bool, NewBar), AnalyzeErorr> {
-    // 根据k1和k2的high确定direction
+    // 根据k1和k2的high确定direction；等高时退化用low判定（优化 #5：
+    // 此前 k1.high==k2.high 直接跳过包含处理——平顶/平底处包含关系泄漏
+    // 进分型判定，假分型假笔由此漏入，而等高位置恰是 A 股最情绪化处）。
+    // 完全等价（high、low 全等）保持跳过：k2 无新极值、无趋势信息。
     let direction = if k1.high < k2.high {
         Direction::Up
     } else if k1.high > k2.high {
+        Direction::Down
+    } else if k1.low < k2.low {
+        // 平顶 + 低点抬升 → 向上趋势
+        Direction::Up
+    } else if k1.low > k2.low {
+        // 平顶 + 低点下降 → 向下趋势
         Direction::Down
     } else {
         return Ok((false, NewBar::new_from_raw(&k3)));
@@ -340,7 +363,11 @@ pub fn check_fx(k1: &NewBar, k2: &NewBar, k3: &NewBar) -> Option<FX> {
 ///
 ///    :param bars: 无包含关系K线列表
 ///    :return:
-pub fn check_bi<B>(bars: &[B], min_bi_len: usize) -> (Option<BI>, &[B])
+pub fn check_bi<B>(
+    bars: &[B],
+    min_bi_len: usize,
+    bi_algo: crate::analyze::BiAlgo,
+) -> (Option<BI>, &[B])
 where
     B: AsRef<NewBar>,
 {
@@ -413,8 +440,23 @@ where
     let ab_include = (fx_a.high > fx_b.high && fx_a.low < fx_b.low)
         || (fx_a.high < fx_b.high && fx_a.low > fx_b.low);
 
+    // 老笔口径（BiAlgo::Classic）：两端分型不共用K线且极值K之间至少
+    // 1 根独立K线——可计算判定为 fx_b 首根与 fx_a 末根的序列间隔 >= 2
+    // （间隔 0=共用、1=相邻无独立K、>=2=至少 1 根独立K）。
+    let classic_gap_ok = match bi_algo {
+        crate::analyze::BiAlgo::New => true,
+        crate::analyze::BiAlgo::Classic => {
+            let tail_dt = fx_a.elements[2].dt;
+            let head_dt = fx_b.elements[0].dt;
+            let i_tail = bars.partition_point(|b| b.as_ref().dt <= tail_dt); // idx(e2)+1
+            let i_head = bars.partition_point(|b| b.as_ref().dt < head_dt); // idx(e0)
+            // 间隔槽位 = i_head - i_tail：0=共用、1=相邻无独立K、>=2=至少 1 根独立K
+            i_head > i_tail
+        }
+    };
+
     // 检查成笔条件
-    if !ab_include && bars_a.len() >= min_bi_len {
+    if !ab_include && bars_a.len() >= min_bi_len && classic_gap_ok {
         let fxs_filtered: Vec<_> = fxs
             .iter()
             .filter(|x| x.dt >= start_dt && x.dt <= end_dt)

@@ -7,6 +7,8 @@ use crate::objects::{
     freq::Freq,
     fx::FX,
     mark::Mark,
+    seg_bsp::SegBSP,
+    xd::XD,
 };
 use derive_builder::Builder;
 #[cfg(feature = "python")]
@@ -19,6 +21,8 @@ use std::io::Cursor;
 use std::sync::Arc;
 use utils::{check_bi, check_fxs, remove_include};
 pub mod errors;
+pub mod seg_bsp;
+pub mod segment;
 pub mod utils;
 
 #[cfg(feature = "python")]
@@ -45,18 +49,127 @@ pub struct CZSC {
     pub max_bi_num: usize,
     /// 笔的最小长度（去包含后的 K 线根数；默认 6，可由 CZSC_MIN_BI_LEN 覆盖）
     pub min_bi_len: usize,
+    /// 笔划分口径（默认 New；可由 CZSC_BI_ALGO 或构造参数覆盖）
+    #[serde(default)]
+    #[builder(default = "BiAlgo::New")]
+    pub bi_algo: BiAlgo,
     /// 原始K线序列
     pub bars_raw: Vec<RawBar>,
     pub bars_ubi: Vec<NewBar>,
     pub bi_list: Vec<BI>,
     pub symbol: Symbol,
     pub freq: Freq,
+    /// 结构版本号：`update_bar` 每次调用递增；Python 面 getter 缓存据此整体失效
+    #[serde(skip)]
+    #[builder(default = "0")]
+    pub version: u64,
+    /// Python 面 getter 物化缓存（优化 #2）：version 不变时命中免深拷贝/免现算
+    #[cfg(feature = "python")]
+    #[serde(skip)]
+    #[builder(default = "Arc::new(parking_lot::RwLock::new(GetterCache::default()))")]
+    getter_cache: Arc<parking_lot::RwLock<GetterCache>>,
     // get_signals
     // signals
     #[cfg(feature = "python")]
     #[serde(skip)]
     #[builder(default = "Arc::new(RwLock::new(None))")]
     pub cache: Arc<RwLock<Option<Py<PyDict>>>>,
+}
+
+/// 校验输入K线序列的合法性 —— fail-loud 输入边界（优化 #3）。
+///
+/// O(n) 单遍扫描，规则：
+/// 1. 非空；
+/// 2. dt 非降序（相邻等值 = 时间延伸/amend 语义，见 `update_bar`，放行）；
+/// 3. symbol / freq 全序列一致 —— 防止拼接多个标的或周期后静默产出垃圾结构；
+/// 4. open/close/high/low 为有限值（拒绝 NaN/±inf）且 high >= low。
+///
+/// vol/amount 刻意不校验：部分数据源对指数/停牌K线合法地填充 0 或缺失。
+pub fn validate_bars(bars: &[RawBar]) -> anyhow::Result<()> {
+    use anyhow::bail;
+
+    if bars.is_empty() {
+        bail!("bars_raw 为空：CZSC 构造至少需要 1 根K线（当前收到 0 根）");
+    }
+    let first = &bars[0];
+    let (symbol, freq) = (first.symbol.clone(), first.freq);
+    let mut prev_dt = None;
+    for (i, b) in bars.iter().enumerate() {
+        if b.symbol != symbol {
+            bail!(
+                "bars_raw[{i}].symbol = {:?} 与第 0 根 {:?} 不一致：一个 CZSC 对象只能承载单一标的",
+                b.symbol,
+                symbol
+            );
+        }
+        if b.freq != freq {
+            bail!(
+                "bars_raw[{i}].freq = {} 与第 0 根 {} 不一致：一个 CZSC 对象只能承载单一周期（疑似拼接了多周期数据）",
+                b.freq,
+                freq
+            );
+        }
+        if let Some(prev) = prev_dt
+            && b.dt < prev
+        {
+            bail!(
+                "bars_raw[{i}].dt = {} 早于 bars_raw[{}].dt = {}：K线必须按时间升序排列（相邻等值=时间延伸，允许）",
+                b.dt,
+                i - 1,
+                prev
+            );
+        }
+        for (field, v) in [
+            ("open", b.open),
+            ("close", b.close),
+            ("high", b.high),
+            ("low", b.low),
+        ] {
+            if !v.is_finite() {
+                bail!("bars_raw[{i}].{field} = {v} 不是有限值（NaN/inf）");
+            }
+        }
+        if b.high < b.low {
+            bail!(
+                "bars_raw[{i}].high = {} < low = {}：K线高低价倒挂",
+                b.high,
+                b.low
+            );
+        }
+        prev_dt = Some(b.dt);
+    }
+    Ok(())
+}
+
+/// Python 面 getter 物化缓存（优化 #2）。
+///
+/// 按 `CZSC::version`（update_bar 每次递增）整体失效；命中时逐句柄 clone_ref
+/// 返回（pyo3 把 `Vec<Py<T>>` 包装成**新列表对象**，保持 czsc 1.0.x「每次
+/// 调用返回新列表」的语义；stub 类型保持 `list[BI]` 不回退为裸 `list`），
+/// 元素对象跨调用共享：BI/ZS/FX 结构字段无 setter（仅 set_cache 就地语义，
+/// 本就共享无害），共享只读结构安全。
+#[cfg(feature = "python")]
+#[derive(Debug, Default)]
+struct GetterCache {
+    /// 缓存对应的结构版本号；与 CZSC::version 不一致即整批失效
+    version: u64,
+    bi_list: Option<Vec<Py<BI>>>,
+    finished_bis: Option<Vec<Py<BI>>>,
+    zs_list: Option<Vec<Py<crate::objects::zs::ZS>>>,
+    fx_list: Option<Vec<Py<FX>>>,
+}
+
+#[cfg(feature = "python")]
+impl Clone for GetterCache {
+    fn clone(&self) -> Self {
+        // Py<T> 引用计数需在解释器内完成（pyo3 0.23+ 移除无条件
+        // Clone），而 Clone::clone 无 py 上下文——克隆 CZSC 直接拿到空缓存
+        // （缓存是透明层，首次 getter 重算即可），version 保留维持失效逻辑
+        GetterCache {
+            version: self.version,
+            ..GetterCache::default()
+        }
+    }
 }
 
 /// 解析"显式参数优先、否则环境变量、否则默认"的 usize 配置。
@@ -77,6 +190,46 @@ fn resolve_env_usize(explicit: usize, upper: &str, lower: &str, default: usize) 
         return n as usize;
     }
     default
+}
+
+/// 笔划分口径（优化 #7：笔口径参数化，此前单一新笔口径无开关）。
+///
+/// 度量差异（跨库对数必踩，文档化）：
+/// - [`BiAlgo::New`]（默认，czsc 既有行为）：两端分型无包含（ab_include）
+///   且处理后K线数（去包含 NewBar，含两端分型）>= min_bi_len（默认 6），
+///   允许相邻分型共用K线。
+/// - [`BiAlgo::Classic`]（老笔/严格）：New 条件之上追加缠论原文约束——
+///   两端分型**不共用K线**且极值K之间**至少 1 根独立K线**，可计算判定为
+///   `idx(fx_b.elements[0]) - idx(fx_a.elements[2]) >= 2`。跨库对齐老笔
+///   口径时启用；建议搭配 min_bi_len=7。注意原文以"处理前合计 >= 5 根"
+///   度量，本实现以处理后序列判定，属可计算近似。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum BiAlgo {
+    /// 新笔（宽口径，默认）
+    #[default]
+    New,
+    /// 老笔（严格口径）
+    Classic,
+}
+
+/// 笔口径：显式参数优先，否则读 `CZSC_BI_ALGO`（大小写不敏感，
+/// new/classic），再否则 New。非法环境值在构造期 fail-loud（panic 带值与合法域）。
+pub fn resolve_bi_algo(explicit: Option<BiAlgo>) -> BiAlgo {
+    if let Some(a) = explicit {
+        return a;
+    }
+    for key in ["CZSC_BI_ALGO", "czsc_bi_algo"] {
+        if let Ok(v) = std::env::var(key) {
+            return match v.trim().to_ascii_lowercase().as_str() {
+                "new" => BiAlgo::New,
+                "classic" => BiAlgo::Classic,
+                other => {
+                    panic!("CZSC_BI_ALGO 非法值 {other:?}：合法域为 new | classic（老笔口径）")
+                }
+            };
+        }
+    }
+    BiAlgo::New
 }
 
 /// 笔最小长度：显式参数 (>0) 优先，否则读 `CZSC_MIN_BI_LEN`（大小写不敏感），再否则 6。
@@ -122,17 +275,41 @@ impl CZSC {
         }
     }
 
-    pub fn new(bars_raw: Vec<RawBar>, max_bi_num: usize, min_bi_len: usize) -> Self {
-        // todo check length of bars_raw
+    /// 构造 CZSC 并对输入做 fail-loud 校验（优化 #3）。
+    ///
+    /// 非法输入（空序列 / dt 降序 / symbol·freq 混杂 / OHLC 非有限 / high<low）
+    /// 直接返回错误，不再静默吞掉产出垃圾结构；相邻等 dt 视为时间延伸，放行。
+    /// 校验细节见 [`validate_bars`]。
+    pub fn new(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+    ) -> anyhow::Result<Self> {
+        Self::new_with_algo(bars_raw, max_bi_num, min_bi_len, resolve_bi_algo(None))
+    }
+
+    /// 带显式笔口径的构造器（优化 #7）：Python 面与跨库对数场景用；
+    /// 环境变量 CZSC_BI_ALGO 只在 `new` 生效，显式参数最优先。
+    pub fn new_with_algo(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+        bi_algo: BiAlgo,
+    ) -> anyhow::Result<Self> {
+        validate_bars(&bars_raw)?;
 
         let mut c = Self {
             max_bi_num,
             min_bi_len,
+            bi_algo,
             bars_raw: Vec::with_capacity(bars_raw.len()), // 预分配容量
             bars_ubi: Vec::with_capacity(bars_raw.len() / 2), // 预估容量
             bi_list: Vec::with_capacity(max_bi_num.min(bars_raw.len() / 10)), // 预估笔数量
             symbol: bars_raw[0].symbol.clone(),
             freq: bars_raw[0].freq,
+            version: 0,
+            #[cfg(feature = "python")]
+            getter_cache: Default::default(),
             #[cfg(feature = "python")]
             cache: Arc::new(RwLock::new(None)),
         };
@@ -141,7 +318,7 @@ impl CZSC {
             c.update_bar(b);
         }
 
-        c
+        Ok(c)
     }
 
     /// 分型列表，包括 bars_ubi 中的分型
@@ -176,10 +353,27 @@ impl CZSC {
         self.bi_list.clone()
     }
 
+    /// 线段序列（优化 #6：特征序列法离线划分，基于已完成笔）。
+    ///
+    /// 口径与简化（详见 `analyze::segment` 模块文档）：反向笔特征序列 +
+    /// 包含处理 + 反向分型即结束；无缺口二次确认、无破起点快速路径；
+    /// 尾部未确认段不输出。
+    pub fn get_xd_list(&self) -> Vec<XD> {
+        segment::build_xd_list(&self.get_finished_bis())
+    }
+
+    /// 段级一买（T1）列表（HULV-88 门2：chan.py seg-bsp1 段版规则移植，A 路线）。
+    /// 规则口径与文档化偏差见 `analyze::seg_bsp` 模块头注释。
+    pub fn get_seg_bsp1_list(&self) -> Vec<SegBSP> {
+        seg_bsp::detect_seg_bsp1(&self.get_xd_list())
+    }
+
     /// 更新分析结果
     ///
     /// :param bar: 单根K线对象
     pub fn update_bar(&mut self, bar: RawBar) {
+        // 优化 #2：结构变更 → Python 面 getter 缓存整体失效
+        self.version += 1;
         // 更新K线序列
         let last_bars = if self.bars_raw.is_empty() || bar.dt != self.bars_raw.last().unwrap().dt {
             self.bars_raw.push(bar.clone());
@@ -269,7 +463,7 @@ impl CZSC {
                 .filter(|x| x.dt >= fx_a.elements[0].dt)
                 .collect::<Vec<_>>();
 
-            let (bi, bars_ubi_) = check_bi(&bars_ubi, self.min_bi_len);
+            let (bi, bars_ubi_) = check_bi(&bars_ubi, self.min_bi_len, self.bi_algo);
             if let Some(bi) = bi {
                 self.bi_list.push(bi);
             }
@@ -285,7 +479,7 @@ impl CZSC {
         //     self.bars_ubi.last().unwrap().dt,
         //     self.bars_ubi.len()
         // );
-        let (bi, bars_ubi_) = check_bi(&self.bars_ubi, self.min_bi_len);
+        let (bi, bars_ubi_) = check_bi(&self.bars_ubi, self.min_bi_len, self.bi_algo);
         if let Some(bi) = bi {
             self.bi_list.push(bi);
         }
@@ -386,18 +580,38 @@ impl CZSC {
     }
 }
 
+/// Python 面笔口径字符串解析：new / classic（大小写不敏感），非法值 ValueError。
+#[cfg(feature = "python")]
+fn parse_bi_algo(s: &str) -> PyResult<BiAlgo> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "new" => Ok(BiAlgo::New),
+        "classic" => Ok(BiAlgo::Classic),
+        other => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+            "bi_algo 非法值 {other:?}：合法域为 'new'（新笔，默认）| 'classic'（老笔，严格口径）"
+        ))),
+    }
+}
+
 #[cfg(feature = "python")]
 #[cfg_attr(feature = "python", gen_stub_pymethods)]
 #[cfg_attr(feature = "python", pymethods)]
 impl CZSC {
     #[new]
-    #[pyo3(signature = (bars_raw, max_bi_num=0, min_bi_len=0))]
-    pub fn new_py(bars_raw: Vec<RawBar>, max_bi_num: usize, min_bi_len: usize) -> PyResult<Self> {
-        Ok(CZSC::new(
+    #[pyo3(signature = (bars_raw, max_bi_num=0, min_bi_len=0, bi_algo="new"))]
+    pub fn new_py(
+        bars_raw: Vec<RawBar>,
+        max_bi_num: usize,
+        min_bi_len: usize,
+        bi_algo: &str,
+    ) -> PyResult<Self> {
+        let algo = parse_bi_algo(bi_algo)?;
+        CZSC::new_with_algo(
             bars_raw,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
-        ))
+            algo,
+        )
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
 
     /// 直接从Arrow格式的DataFrame创建CZSC对象，避免中间转换
@@ -408,12 +622,13 @@ impl CZSC {
     /// :param max_bi_num: 最大笔数量限制
     /// :return: CZSC对象
     #[staticmethod]
-    #[pyo3(signature = (df_bytes, freq, max_bi_num=0, min_bi_len=0))]
+    #[pyo3(signature = (df_bytes, freq, max_bi_num=0, min_bi_len=0, bi_algo="new"))]
     pub fn from_dataframe(
         df_bytes: pyo3::Bound<'_, pyo3::types::PyBytes>,
         freq: Freq,
         max_bi_num: usize,
         min_bi_len: usize,
+        bi_algo: &str,
     ) -> PyResult<Self> {
         // 直接从Arrow字节数据创建DataFrame
         let bytes_data = df_bytes.as_bytes();
@@ -451,12 +666,14 @@ impl CZSC {
             ))
         })?;
 
-        // 批量创建CZSC对象
-        Ok(CZSC::new(
+        // 批量创建CZSC对象（构造内做 fail-loud 校验：非空/dt 升序/symbol·freq 一致/OHLC 有限）
+        CZSC::new_with_algo(
             bars,
             resolve_max_bi_num(max_bi_num),
             resolve_min_bi_len(min_bi_len),
-        ))
+            parse_bi_algo(bi_algo)?,
+        )
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("CZSC 构造失败: {e}")))
     }
 
     #[getter]
@@ -480,8 +697,19 @@ impl CZSC {
     }
 
     #[getter]
-    fn bi_list(&self) -> Vec<BI> {
-        self.bi_list.to_vec()
+    fn bi_list(&self, py: Python) -> PyResult<Vec<Py<BI>>> {
+        self.cached_handles(
+            py,
+            || {
+                self.bi_list
+                    .clone()
+                    .into_iter()
+                    .map(|b| Py::new(py, b))
+                    .collect()
+            },
+            |c| c.bi_list.as_ref(),
+            |c, v| c.bi_list = Some(v),
+        )
     }
 
     /// 获取原始K线序列 - 返回PyRawBar对象列表
@@ -527,20 +755,71 @@ impl CZSC {
 
     /// 获取已完成的笔列表（与 bi_list 相同，为兼容 czsc 库）
     #[getter]
-    fn finished_bis(&self) -> Vec<BI> {
-        self.get_finished_bis()
+    fn finished_bis(&self, py: Python) -> PyResult<Vec<Py<BI>>> {
+        self.cached_handles(
+            py,
+            || {
+                self.get_finished_bis()
+                    .into_iter()
+                    .map(|b| Py::new(py, b))
+                    .collect()
+            },
+            |c| c.finished_bis.as_ref(),
+            |c, v| c.finished_bis = Some(v),
+        )
     }
 
     /// 基于已完成笔计算的中枢序列。
+    ///
+    /// 只返回至少 3 笔构成的中枢（缠论定义）；`get_zs_seq` 末尾的 1~2 笔
+    /// 种子对象被过滤，不下发到 API 层。
     #[getter]
-    fn zs_list(&self) -> Vec<crate::objects::zs::ZS> {
-        utils::get_zs_seq(&self.get_finished_bis())
+    fn zs_list(&self, py: Python) -> PyResult<Vec<Py<crate::objects::zs::ZS>>> {
+        self.cached_handles(
+            py,
+            || {
+                utils::get_valid_zs_seq(&self.get_finished_bis())
+                    .into_iter()
+                    .map(|z| Py::new(py, z))
+                    .collect()
+            },
+            |c| c.zs_list.as_ref(),
+            |c, v| c.zs_list = Some(v),
+        )
+    }
+
+    /// 线段列表（离线划分直算，未缓存；Python 消费入口）
+    #[getter]
+    fn xd_list(&self, py: Python) -> PyResult<Vec<Py<XD>>> {
+        self.get_xd_list()
+            .into_iter()
+            .map(|x| Py::new(py, x))
+            .collect()
+    }
+
+    /// 段级一买列表（T1，离线直算未缓存；HULV-88 门2 Python 消费入口）
+    #[getter]
+    fn seg_bsp1_list(&self, py: Python) -> PyResult<Vec<Py<SegBSP>>> {
+        self.get_seg_bsp1_list()
+            .into_iter()
+            .map(|x| Py::new(py, x))
+            .collect()
     }
 
     /// 获取分型列表（属性，与 czsc 库兼容）
     #[getter]
-    fn fx_list(&self) -> Vec<FX> {
-        self.get_fx_list().into_iter().collect()
+    fn fx_list(&self, py: Python) -> PyResult<Vec<Py<FX>>> {
+        self.cached_handles(
+            py,
+            || {
+                self.get_fx_list()
+                    .into_iter()
+                    .map(|f| Py::new(py, f))
+                    .collect()
+            },
+            |c| c.fx_list.as_ref(),
+            |c, v| c.fx_list = Some(v),
+        )
     }
 
     /// 缓存字典（与 czsc 库兼容）
@@ -735,11 +1014,71 @@ impl CZSC {
     /// `restored.__getstate__() == obj.__getstate__()` 断言依赖这一点）。
     fn __reduce__(&self, py: Python) -> PyResult<Py<PyAny>> {
         use pyo3::IntoPyObject;
-        let trimmed = CZSC::new(self.bars_raw.clone(), self.max_bi_num, self.min_bi_len);
-        let args = (trimmed.bars_raw, self.max_bi_num, self.min_bi_len).into_pyobject(py)?;
+        let trimmed = CZSC::new_with_algo(
+            self.bars_raw.clone(),
+            self.max_bi_num,
+            self.min_bi_len,
+            self.bi_algo,
+        )
+        .expect("内部不变量：已通过构造校验的 bars_raw 复算必然合法");
+        // 口径随序列化传递（优化 #7）：否则对象为 Classic 而环境为默认 New 时
+        // pickle 往返会静默换口径
+        let algo_str = match self.bi_algo {
+            BiAlgo::New => "new",
+            BiAlgo::Classic => "classic",
+        };
+        let args =
+            (trimmed.bars_raw, self.max_bi_num, self.min_bi_len, algo_str).into_pyobject(py)?;
         let constructor = py.get_type::<Self>();
         let result = (constructor, args).into_pyobject(py)?;
         Ok(result.into())
+    }
+}
+
+#[cfg(feature = "python")]
+impl CZSC {
+    /// getter 缓存通用路径（优化 #2）：version 命中 → 逐句柄 clone_ref 返回；
+    /// 未命中 → 物化全量 `Vec<T>` → 包装为句柄存缓存 → 同样返回句柄副本。
+    /// pyo3 在 getter 边界把 `Vec<Py<T>>` 包装成**新 PyList**（每次调用新列表
+    /// 对象，用户 append 不污染缓存，stub 类型保持 `list[BI]`），省掉的是
+    /// Rust 侧全量深拷贝与 zs/fx 现算这两笔大头（实测 3000 根 30m：
+    /// bi_list 239µs→0.4µs、zs_list 579µs→0.2µs）。
+    fn cached_handles<T, M, R, W>(
+        &self,
+        py: Python,
+        materialize: M,
+        read_slot: R,
+        write_slot: W,
+    ) -> PyResult<Vec<Py<T>>>
+    where
+        M: FnOnce() -> PyResult<Vec<Py<T>>>,
+        R: Fn(&GetterCache) -> Option<&Vec<Py<T>>>,
+        W: FnOnce(&mut GetterCache, Vec<Py<T>>),
+    {
+        // 快路径：读锁查命中
+        {
+            let cache = self.getter_cache.read();
+            if cache.version == self.version
+                && let Some(master) = read_slot(&cache)
+            {
+                return Ok(master.iter().map(|h| h.clone_ref(py)).collect());
+            }
+        }
+
+        let master: Vec<Py<T>> = materialize()?;
+        let ret: Vec<Py<T>> = master.iter().map(|h| h.clone_ref(py)).collect();
+        {
+            let mut cache = self.getter_cache.write();
+            if cache.version != self.version {
+                // 版本过期：整批作废重建（可能被并发 getter 先行写入，防御式清理）
+                *cache = GetterCache {
+                    version: self.version,
+                    ..GetterCache::default()
+                };
+            }
+            write_slot(&mut cache, master);
+        }
+        Ok(ret)
     }
 }
 
@@ -865,7 +1204,7 @@ dt,symbol,open,close,high,low,vol,amount
     #[test]
     fn test_czsc_bi_list() {
         let bars = get_bars();
-        let c = CZSC::new(bars, 50, 6);
+        let c = CZSC::new(bars, 50, 6).unwrap();
 
         let expected = [
             (
@@ -946,7 +1285,7 @@ dt,symbol,open,close,high,low,vol,amount
     #[test]
     fn test_czsc_fx_list() {
         let bars = get_bars();
-        let c = CZSC::new(bars, 50, 6);
+        let c = CZSC::new(bars, 50, 6).unwrap();
 
         let expected = [
             ("2025-01-15 00:00:00", 50.73),

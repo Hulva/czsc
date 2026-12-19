@@ -65,7 +65,7 @@ fn test_bar_operate_span_key_matches_template() {
                 .amount(1.0)
                 .build()
                 .unwrap();
-            let mut context = CZSC::new(vec![bar], 50, 6);
+            let mut context = CZSC::new(vec![bar], 50, 6).unwrap();
             let mut cache = TaCache::default();
             let signals = (meta.func)(&context, &params, &mut cache);
             assert_eq!(signals.len(), 1);

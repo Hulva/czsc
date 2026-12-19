@@ -1,13 +1,13 @@
 ---
 name: signal-functions
-description: rs_czsc 信号函数完整参考手册。查询信号函数用法、参数模板、模块分类时使用。触发场景：（1）查找某个信号函数的参数模板或含义（2）按模块浏览所有可用信号（3）编写 signals_config 时需要知道信号名称和参数（4）理解信号字符串格式（5）配置 CzscTrader/CzscSignals 的信号列表。不触发：编写新信号函数的 Rust 实现代码。
+description: czsc 信号函数完整参考手册。查询信号函数用法、参数模板、模块分类时使用。触发场景：（1）查找某个信号函数的参数模板或含义（2）按模块浏览所有可用信号（3）编写 signals_config 时需要知道信号名称和参数（4）理解信号字符串格式（5）配置 CzscTrader/CzscSignals 的信号列表。不触发：编写新信号函数的 Rust 实现代码。
 ---
 
-# rs_czsc 信号函数参考
+# czsc 信号函数参考
 
 ## 概述
 
-rs_czsc 通过 Rust 实现、PyO3 暴露的信号函数体系，提供 232 个信号函数，分两大类：
+czsc 通过 Rust 实现、PyO3 暴露的信号函数体系，提供 232 个信号函数，分两大类：
 
 - **K线级信号 (kline)**: 208 个，基于 CZSC 分析结果 + K线数据计算
 - **交易级信号 (trader)**: 24 个，基于持仓/策略状态计算
@@ -15,7 +15,8 @@ rs_czsc 通过 Rust 实现、PyO3 暴露的信号函数体系，提供 232 个�
 ## Python API
 
 ```python
-from rs_czsc import list_all_signals, derive_signals_config, derive_signals_freqs
+from czsc import derive_signals_config, derive_signals_freqs
+from czsc._native import list_all_signals  # 运行时存在，stub 未声明
 
 # 列出所有注册信号
 signals = list_all_signals(include_kline=True, include_trader=True)
@@ -109,7 +110,7 @@ signals_config = [
 ### 从信号字符串反推配置
 
 ```python
-from rs_czsc import derive_signals_config
+from czsc import derive_signals_config
 
 signal_str = "60分钟_D1SMA#5_分类V221101_多头_向上_任意_0"
 config = derive_signals_config([signal_str])

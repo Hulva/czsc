@@ -203,14 +203,12 @@ czsc (Python 包)
 
 ## 可视化（HTML 输出）
 
-可视化统一以 plotly + lightweight-charts 输出 HTML：
+可视化统一输出自包含 HTML：
 
 | 模块 | 功能 |
 |------|------|
-| `czsc.utils.plotting.kline` | 单周期 K 线 + 缠论结构（plotly Figure） |
-| `czsc.utils.plotting.weight` | 权重时序图（plotly Figure） |
 | `czsc.utils.plotting.lightweight` | lightweight-charts 自包含 HTML，多周期联立 + 信号叠加 |
-| 累计收益 / 回撤 / 月度热力图 / 综合回测概览 | 改用 `wbt.generate_backtest_report` 或直接 plotly，见 [`docs/migration/cleanup-non-czsc-core.md`](docs/migration/cleanup-non-czsc-core.md) |
+| 累计收益 / 回撤 / 月度热力图 / 综合回测概览 | 使用 `wbt.generate_backtest_report` 或直接 plotly |
 
 使用 `plot_czsc`、`plot_czsc_trader` 或 `plot_czsc_signals` 生成自包含 HTML 后，可直接在浏览器中打开。
 
@@ -247,7 +245,7 @@ cd czsc
 maturin develop --release
 ```
 
-> **Rust 构建环境约束**：底层依赖 `pyo3` / `pyo3-stub-gen` 0.22 要求 Python ≥ 3.10。
+> **Rust 构建环境约束**：底层依赖 `pyo3` 0.29 / `pyo3-stub-gen` 0.23 要求 Python ≥ 3.10。
 > 当系统默认 Python 低于 3.10 时，请通过环境变量显式指定：
 >
 > ```bash

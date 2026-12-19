@@ -9,6 +9,125 @@
 
 ## [Unreleased]
 
+### Added
+
+- **段级一买 T1 信号引擎（HULV-88 门2）**：`analyze/seg_bsp.rs` + `objects/seg_bsp.rs`——在 XD 之上以特征序列法再做一层分段（段段），镜像 chan.py `ZSList` normal 算法构造段中枢（≥2 反向段区间重叠成种、区间固定、in_range 并入、相邻重叠合并），评估 `treat_bsp1` 五门（尾部关系/跨度>2/峰值门（对 `zs.bi_out`）/破位门/slope 背驰 divergence_rate=0.9），并对**虚段段**（最后确认段段之后的尾部，方向=首线、离开线=末条同向线）执行同门评估——镜像 chan.py 对 `seg_list[last_sure_seg_idx:]` 含虚段迭代的语义，是事件密度主来源。Python 面：`CZSC.seg_bsp1_list`（离线直算）、`SegBSP`（dt/seg_sdt/is_buy/divergence_rate/zs_low/zs_high，注册进 `_native` 单一出口 + stub 重生成）；XD 补 `direction/high/low/len_bis` getters 供对账诊断。文档化偏差（分段相位错位/中枢按段段隔离/slope 跨度用原始K线数/笔级评估粒度）见模块头注释。测试：单测 8/8（段段划分/中枢构造/T1 正例/背驰负例/无中枢负例/虚段正负例）+ 集成 2/2，clippy 零警告。全宇宙验证（5,167 股逐日重放、4,111 首现事件）与裁决报告见 lquant 侧 `chanlun-segbsp-gate2-20261204.md`：episode 级质量 +1.28% vs chan.py 参照 +2.70%（Δ-1.42pp CI[-2.03,-0.83]）——门2 质量对等 FAIL，实现保留为可迭代资产。
+
+- **旧信号键 strict 校验器（优化 #9）**：PR #368 的 34 项 k3 破坏性迁移
+  不提供旧键别名——旧策略条件（signals_all/any/not）解析合法但**永远
+  不再匹配**新输出，策略照常运行而无人察觉。本次把失配变成显式可诊断：
+  ①`czsc-signals::strict` 规则化校验器（无需硬编码迁移表——迁移模式统一
+  为「旧 k3 缺版本后缀」或「k3 版本与注册版本不一致」）：模板占位符
+  通配匹配（k2+k3 双段）定位注册信号，版本对照产出 `OldKeyVersion`
+  （含完整替换键建议）/`UnknownSignal`（近似候选）/`FormatError` 三类
+  诊断；②Python 工具 `czsc._native.validate_signal_keys(keys) ->
+  list[dict]` 与 `strict_signal_keys_enabled()`；③严格门禁：环境变量
+  `CZSC_STRICT_SIGNAL_KEYS=1` 时 `compile_events` 遇旧键/坏键直接报错
+  （fail-loud），默认关闭保持向后兼容（旧键静默失配现状由文档承担）。
+  实现细节：版本数字串阈值 ≥6 位（`BUY1` 尾部 1 是名字不是版本）；
+  trader 模板 k2 常为双频占位符（`{freq1}_{freq2}_...`）必须 k2+k3
+  双匹配防全通配抢答。测试：signals 5 例（BUY1 缺版本→建议
+  BUY1V221126 完整键、通道V230507→V230508、健康键含 `#` 占位符渲染、
+  格式错/未知、批量去重聚合）+ trader 3 例（strict 炸旧键/放行健康键/
+  默认容忍）。signals 50 绿（+5）、trader 41 绿（+3）。
+- **子级别背驰信号 `cxt_sub_level_bc_V261108`（优化 #8，fork 新增）**：
+  cxt 家族新增结构信号——以最近有效中枢（#1 过滤后 ≥3 笔）为锚，复用
+  `zdy_macd_bc_V230422` 的 MACD 面积口径作为次级别力度代理：进段 =
+  中枢首笔（驱动笔），出段 = 成员中创出中枢 GG/DD 的同向极值笔（实证
+  发现 `get_zs_seq` 会把创新高/低的离开笔**吞进中枢成员**——up 笔只要
+  high ≥ zd 即并入，"中枢后一笔"几乎不存在，出段必须在成员内取），
+  同向（趋势背驰=隔中枢体的同向两段）且间隔 ≥2 笔；出段 MACD 同号柱
+  面积 ≤ 进段面积 × th% 判定顶/底背驰。键格式
+  `{freq}_D{di}T{th}次级背驰_BS辅助V261108_{顶背驰|底背驰}_{n}笔_任意_0`。
+  inventory 自动注册（无需手列清单）。回归 `tests/test_sub_level_bc.rs`
+  5 例（短序列其他 / 多 seed 键格式稳定 / th 扫描进键 / **背驰路径
+  可达性**：60 随机源 th=80 命中 18 例 30%，含底背驰 5/15 笔形态）。
+  开发期探针曾咬出两处设计错误并修正：离开判定 `low>zg` 过苛（离开笔
+  从中枢区间起步，改判终点创新高）；方向条件写反（趋势背驰比较**同向**
+  两段而非反向）。
+- **线段层最小实现（优化 #6，本期压轴）**：新增 `XD` 对象与
+  `analyze::segment::build_xd_list`——特征序列法离线划分。口径：特征序列 =
+  段内**反向笔**（区间 [低点, 高点]），按段方向做包含合并（锚定被合并
+  首笔），**反向分型出现即段结束**（未实现特征序列缺口二次确认与破起点
+  快速路径，接受早期确认偏差）；段结束于分型中间元素锚定反向笔之前的
+  同向笔，相邻段共享**转折点**（前段末笔终点=后段首笔起点）不共享笔；
+  尾部未确认候选段不输出（与 finished 哲学一致）；确认段实际最少 7 笔
+  （特征分型需 3 个反向元素）。入口：Rust `CZSC::get_xd_list()`、
+  Python `c.xd_list`（直算未缓存；类型化 `list[XD]` stub）。`XD` 仿 ZS
+  模式（bis/sdt/edt/direction/high/low + set_cache），serde 支持指纹。
+  回归三层：`tests/test_xd.rs` 4 例（手造锯齿 BI 序列：单调无分型不出
+  段、顶分型确认段+极值锁定、短序列空、多字段自洽）；proptest 段级
+  7 断言（≥3 笔/时间递增/端点=首末笔/极值=成员笔极值/方向交替/转折点
+  共享）；多 seed 基线指纹新增 xd 计数与逐段端点（48 指纹中 19 个出
+  1~5 段，段比笔稀疏一个数量级，符合缠论层级直觉）。
+- **笔口径参数化（优化 #7）**：新增 [`BiAlgo`] 枚举——`New`（默认，czsc
+  既有新笔宽口径：分型无包含 + 处理后K线数 ≥ min_bi_len，**允许分型共用
+  K线**）/ `Classic`（老笔严格口径：追加「两端分型不共用K线且极值K之间
+  至少 1 根独立K线」，可计算判定 `idx(fx_b.e0) - idx(fx_a.e2) >= 2`）。
+  此前代码只有一个硬编码新笔口径、无开关（跨库对老笔口径只能手调
+  min_bi_len=7，且共用K线问题无解）。入口三条：Rust
+  `CZSC::new_with_algo(..., BiAlgo)`（`new` 保持环境变量行为）；
+  环境变量 `CZSC_BI_ALGO=classic|new`（仿 `CZSC_MIN_BI_LEN` 先例，非法值
+  构造期 fail-loud）；Python `CZSC(bars, max_bi_num, min_bi_len,
+  bi_algo='new')` / `from_dataframe(..., bi_algo='new')` / `check_bi(...,
+  bi_algo='new')` 字符串参数（默认 'new'，全向后兼容）。pickle
+  `__reduce__` 序列化口径字符串，往返不再可能静默换口径。度量口径差异
+  已文档化（原文按"处理前合计≥5根"，本实现按处理后序列判定，属可计算
+  近似）。回归：`tests/test_bi_algo.rs` 5 例（共用K线 New 成笔/Classic
+  拒、相邻无独立K拒、独立K存在成笔、resolve 优先级），fixture 全序列
+  互不包含（含手造时被 check_fx 吞掉的包含陷阱）。
+- **等高盲区修复（优化 #5）**：`remove_include` 在 `k1.high == k2.high` 时
+  不再直接跳过包含处理——退化用低点判方向：等高且低点抬升 → Up、等高且
+  低点下降 → Down；完全等价（high、low 全等）保持跳过（k2 无新极值、
+  无趋势信息，残留边界已在实现注释明确）。平顶/平底处的包含关系此前
+  泄漏进分型判定（假分型假笔源头，继承自 Python 版）。非等高路径零变化。
+  TDD：`tests/test_equal_high_include.rs` 5 例（平顶 Up/平底 Down 合并、
+  完全等价跳过、非等高行为锁定、无包含不合并），RED→GREEN。
+  **真实影响面量化（50 股 A 股日线 45,353 根，2023 起，修复前后全量结构
+  指纹对比）：零漂移**——等高判定作用于去包含后的 K 线对，原始平顶形态
+  大多在到达该分支前已被前序包含处理合并，联合触发条件在真实日线中
+  未出现；修复属低风险正确性对齐（合并/升级零迁移成本），随机基线亦
+  零漂移。作为副产品，`gen_bars` 造数器价格量化到 0.01（A 股最小变动
+  价位），多 seed 基线从连续浮点分布升级为离散价格分布。
+- **随机数据回归地基（优化 #4）**：补齐评审认定的最大测试债（5.8 万行 Rust、
+  笔算法直接单测仅 1 条、黄金基线单 seed=42）。两层防线：
+  ①`tests/test_random_invariants.rs`——proptest 在随机K线上断言 9 组结构
+  不变量（120 例/次，参数四元组可复现）：笔方向交替/相邻笔共享端分型/
+  笔方向↔端点价格一致/bars_ubi 递增/分型顶底交替与顶高底低/中枢 ≥3 笔·
+  ZG≥ZD·GG≥ZG·时间不重叠（#1 不变量）/重放 ≤5 轮收敛到不动点（守卫
+  `__reduce__` 收敛假设）/version==喂入数（#2 缓存失效链根基）。
+  ②`tests/test_seed_baseline.rs`——16 seed×3 regime（趋势上/震荡/趋势下）
+  ×400 根的全量结构指纹（笔数/分型数/中枢数/逐笔端点/逐中枢区间）金丝雀
+  基线，输出漂移即红；有意变更须 `UPDATE_BASELINE=1` 重生成并 review diff。
+  **首跑即抓到两个真发现**：bars_raw 是滚动裁剪窗口（update_bar 的 drain
+  丢弃首笔前旧K，非全量历史）；从窗口重放首轮结构可不同（3 笔→1 笔，
+  `__reduce__` 文档记载的收敛行为）——两者均已吸收为显式不变量。
+  **防线实弹验证**：临时注入 remove_include 合并方向 bug（Up 取低高），
+  不变量层（分型交替咬中）与基线层同时变红，还原后双绿。
+
+### Changed
+
+- **Python 面 getter 缓存化（优化 #2）**：`CZSC` 新增 `version` 结构版本号
+  （`update_bar` 每次递增），`bi_list` / `finished_bis` / `zs_list` / `fx_list`
+  四个 Python 面 getter 按 version 整体缓存物化句柄（Rust 侧 `GetterCache`，
+  Arc+RwLock，命中逐句柄 clone_ref）。3000 根 30m 实测（criterion，J1900）：
+  bi_list 239µs→0.25µs（~960×）、zs_list 579µs→0.16µs（~3600×）、
+  finished_bis 293µs→0.25µs、fx_list 19.8µs→0.26µs；update_bar 与组件级
+  成本不变（缓存零副作用）。全市场 5000 股扫描每轮读结构的纯浪费
+  （~2-3 秒）降至毫秒级。
+  兼容语义：getter 返回 `Vec<Py<T>>` 由 pyo3 包装成**每次新建的列表对象**
+  （append 返回列表不污染缓存，stub 类型保持 `list[BI]` 不回退）；列表内
+  BI/ZS/FX 元素对象在同一 version 内跨调用共享（结构字段无 setter，仅
+  `set_cache` 就地语义，本就共享无害）——依赖「每次深拷贝出独立元素对象」
+  的代码需注意元素身份变化。`CZSC` Clone 的克隆体缓存为空（透明层，首读重算）。
+- **`CZSC::new` 构造器 fail-loud 输入校验（Rust API 破坏性变更）**：返回类型
+  `Self -> anyhow::Result<Self>`，入口新增 `validate_bars` 单遍校验——非空、
+  dt 非降序（相邻等值=时间延伸，放行）、symbol/freq 全序列一致、OHLC 有限
+  （拒绝 NaN/±inf）且 high>=low。此前空输入在 `bars_raw[0]` 处以晦涩的
+  index panic 崩溃，倒序K线被静默吞掉（bis=0 不报错）；Python 侧
+  `CZSC(bars)` / `CZSC.from_dataframe` 对非法输入统一抛 `ValueError` 并带
+  定位信息（第几根、什么字段）。vol/amount 刻意不校验（指数/停牌K线合法填 0）。
+
 ## [1.0.2] — 待发布
 
 本次范围为 `v1.0.1` 之后已合并的 #347、#348、#349、#368。

@@ -49,14 +49,19 @@ fn check_fxs_py(bars: Vec<NewBar>) -> Vec<FX> {
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(name = "check_bi")]
-#[pyo3(signature = (bars, min_bi_len=0))]
-fn check_bi_py(bars: Vec<NewBar>, min_bi_len: usize) -> Option<BI> {
+#[pyo3(signature = (bars, min_bi_len=0, bi_algo="new"))]
+fn check_bi_py(bars: Vec<NewBar>, min_bi_len: usize, bi_algo: &str) -> Option<BI> {
     let n = if min_bi_len > 0 {
         min_bi_len
     } else {
         crate::analyze::resolve_min_bi_len(min_bi_len)
     };
-    let (bi, _) = analyze_utils::check_bi(&bars, n);
+    let algo =
+        crate::analyze::resolve_bi_algo(Some(match bi_algo.trim().to_ascii_lowercase().as_str() {
+            "classic" => crate::analyze::BiAlgo::Classic,
+            _ => crate::analyze::BiAlgo::New,
+        }));
+    let (bi, _) = analyze_utils::check_bi(&bars, n, algo);
     bi
 }
 
@@ -171,6 +176,8 @@ pub fn register(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FakeBI>()?;
     m.add_class::<BI>()?;
     m.add_class::<ZS>()?;
+    m.add_class::<crate::objects::xd::XD>()?;
+    m.add_class::<crate::objects::seg_bsp::SegBSP>()?;
 
     // Signal / Event / Position
     m.add_class::<PySignal>()?;

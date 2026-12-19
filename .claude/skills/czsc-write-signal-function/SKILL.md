@@ -1,13 +1,13 @@
 ---
 name: czsc-write-signal-function
-description: 为 rs_czsc 编写或重构 Rust 信号函数（bar/tas/cxt/pos）并接入事件驱动链路（`#[signal]` 自动注册、SignalConfig、Event/Position 匹配）的工作流。遇到“新增信号函数”“修改信号模板”“注册信号函数”“排查信号不触发”时使用。
+description: 为 czsc 编写或重构 Rust 信号函数（bar/tas/cxt/pos）并接入事件驱动链路（`#[signal]` 自动注册、SignalConfig、Event/Position 匹配）的工作流。遇到“新增信号函数”“修改信号模板”“注册信号函数”“排查信号不触发”时使用。
 ---
 
 # CZSC Signal Authoring
 
 ## Overview
 
-用这个技能在 `rs_czsc` 中稳定完成信号函数开发：
+用这个技能在 `czsc` 中稳定完成信号函数开发：
 1. 判断信号类型（K线级 / Trader级）
 2. 编写函数并保持 `Signal` 7段格式
 3. 注册到正确注册表

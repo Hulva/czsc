@@ -1605,3 +1605,42 @@ mod tests {
         assert!(dt.is_some());
     }
 }
+
+/// 校验信号键是否与注册模板一致（优化 #9）。
+///
+/// 用于诊断 PR #368 的 34 项 k3 破坏性迁移造成的静默失配：旧键解析合法
+/// 但永远不再匹配新输出。返回问题清单，每项含 key/kind/suggestion；
+/// 空列表 = 全部健康。
+///
+/// :param keys: 信号键列表（如策略 signals_all/any/not 中的字符串）
+/// :return: list[dict]，dict 字段 key/kind/suggestion
+#[pyfunction]
+#[pyo3(text_signature = "(keys)")]
+pub fn validate_signal_keys<'py>(
+    py: Python<'py>,
+    keys: Vec<String>,
+) -> PyResult<Vec<pyo3::Bound<'py, pyo3::types::PyDict>>> {
+    let issues = czsc_signals::strict::validate_signal_keys(&keys);
+    let mut out = Vec::with_capacity(issues.len());
+    for i in &issues {
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("key", &i.key)?;
+        d.set_item(
+            "kind",
+            match &i.kind {
+                czsc_signals::strict::KeyIssueKind::FormatError => "format_error",
+                czsc_signals::strict::KeyIssueKind::OldKeyVersion => "old_key_version",
+                czsc_signals::strict::KeyIssueKind::UnknownSignal => "unknown_signal",
+            },
+        )?;
+        d.set_item("suggestion", &i.suggestion)?;
+        out.push(d);
+    }
+    Ok(out)
+}
+
+/// 环境变量 CZSC_STRICT_SIGNAL_KEYS 严格门禁是否生效（优化 #9）。
+#[pyfunction]
+pub fn strict_signal_keys_enabled() -> bool {
+    czsc_signals::strict::strict_mode_enabled()
+}

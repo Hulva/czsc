@@ -35,6 +35,11 @@ fn _native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 这些是干重活的函数，Python 侧的 strategies.py / research.py /
     // optimize.py 只做薄薄一层包装。
     m.add_function(wrap_pyfunction!(trader::api::list_all_signals, m)?)?;
+    m.add_function(wrap_pyfunction!(trader::api::validate_signal_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        trader::api::strict_signal_keys_enabled,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(trader::api::derive_signals_config, m)?)?;
     m.add_function(wrap_pyfunction!(trader::api::derive_signals_freqs, m)?)?;
     m.add_function(wrap_pyfunction!(trader::api::get_unique_signals, m)?)?;
