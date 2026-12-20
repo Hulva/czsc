@@ -263,14 +263,26 @@ class CZSC:
         种子对象被过滤，不下发到 API 层。
         """
     @property
+    def zs_strict_list(self) -> builtins.list[ZS]:
+        r"""
+        严格中枢序列（R1）：zs_list 基础上裁掉尾部被吞入的离开笔。
+        
+        合并条件「与 [zd, zg] 有交集」会把终点创新高/新低的离开笔并进成员
+        （实测 77% 中枢无"中枢后一笔"）；本 getter 对每条中枢裁掉尾部创出
+        剩余集合新极值的成员（前三笔定义集永不裁，zg/zd 不变，gg/dd 重算）。
+        需要"离开笔已分离"语义的下游（段级/买卖点扫描）用这个；常规消费
+        （快照橙框、区间判断）继续用 zs_list。
+        """
+    @property
     def xd_list(self) -> builtins.list[XD]:
         r"""
-        线段列表（离线划分直算，未缓存；Python 消费入口）
+        线段列表（R4：改走 GetterCache，与四基本 getter 同一套 version 失效语义；
+        派生 = 笔列表纯函数，笔面不动则派生必不动，缓存安全）
         """
     @property
     def seg_bsp1_list(self) -> builtins.list[SegBSP]:
         r"""
-        段级一买列表（T1，离线直算未缓存；HULV-88 门2 Python 消费入口）
+        段级一买列表（T1；R4：改走 GetterCache，链式派生 xd→seg_bsp1 共享同一失效版本）
         """
     @property
     def fx_list(self) -> builtins.list[FX]:
