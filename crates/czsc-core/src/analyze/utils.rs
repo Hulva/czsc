@@ -64,6 +64,45 @@ pub fn get_valid_zs_seq(bis: &[BI]) -> Vec<ZS> {
         .collect()
 }
 
+/// 严格中枢序列（R1）：在 [`get_zs_seq`] 基础上裁掉每条中枢尾部被吞入的
+/// 「离开笔」。
+///
+/// 背景（#8 实测）：合并条件是「与 [zd, zg] 有交集」，因此从区间内起步、
+/// 终点创出新高/新低的离开笔会被并入成员——77% 的中枢找不到"中枢后一笔"，
+/// 下游想要离开段只能在成员内取极值笔（暗坑）。本函数把尾部「创出剩余
+/// 成员集合新极值」的成员裁掉（可连续裁），前三笔定义的 zg/zd 不受影响；
+/// gg/dd/edt 随裁剪重算。成员少于 4 条时不动（前三笔是定义集，永不裁）。
+///
+/// 原始 `get_zs_seq` 语义不变；本函数只供明确需要"离开笔已分离"语义的
+/// 下游（如段级/买卖点扫描）使用。
+pub fn get_zs_seq_strict(bis: &[BI]) -> Vec<ZS> {
+    get_zs_seq(bis)
+        .into_iter()
+        .map(|z| {
+            let mut members = z.bis;
+            // 成员集止于「最后一个创出运行极值的成员」之前（含该成员即离开段
+            // 起点语义, #8: 出段=成员中创出 GG/DD 的同向极值笔; 其后的回抽/
+            // 延续属于离开走势, 不属中枢）。定义集保护: 扫描从第 4 笔起。
+            let mut cut = members.len();
+            for i in 3..members.len() {
+                let prefix = &members[..i];
+                let prefix_gg = prefix.iter().map(BI::get_high).fold(f64::NEG_INFINITY, f64::max);
+                let prefix_dd = prefix.iter().map(BI::get_low).fold(f64::INFINITY, f64::min);
+                let b = &members[i];
+                let breaks = (b.direction == Direction::Up && b.get_high() > prefix_gg)
+                    || (b.direction == Direction::Down && b.get_low() < prefix_dd);
+                if breaks {
+                    cut = i;
+                }
+            }
+            members.truncate(cut);
+            // 未裁剪时 ZS::new(members) 与原对象语义逐位等价（zg/zd 恒取前三
+            // 笔、gg/dd 全成员、sdt/edt/sdir/edir 首末笔）——统一重建最简
+            ZS::new(members)
+        })
+        .collect()
+}
+
 /// 判断一组连续笔是否构成对称中枢。
 pub fn is_symmetry_zs(bis: &[BI], threshold: f64) -> bool {
     if bis.len() < 3 || bis.len().is_multiple_of(2) || !threshold.is_finite() || threshold < 0.0 {

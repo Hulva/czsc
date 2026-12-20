@@ -160,6 +160,8 @@ struct GetterCache {
     /// 派生结构（R4：笔列表的纯函数，与四基本 getter 同一套 version 失效语义）
     xd_list: Option<Vec<Py<crate::objects::xd::XD>>>,
     seg_bsp1_list: Option<Vec<Py<crate::objects::seg_bsp::SegBSP>>>,
+    /// R1：严格中枢序列专属槽（勿与 zs_list 共用——两者成员集不同）
+    zs_strict_list: Option<Vec<Py<crate::objects::zs::ZS>>>,
 }
 
 #[cfg(feature = "python")]
@@ -788,6 +790,29 @@ impl CZSC {
             },
             |c| c.zs_list.as_ref(),
             |c, v| c.zs_list = Some(v),
+        )
+    }
+
+    /// 严格中枢序列（R1）：zs_list 基础上裁掉尾部被吞入的离开笔。
+    ///
+    /// 合并条件「与 [zd, zg] 有交集」会把终点创新高/新低的离开笔并进成员
+    /// （实测 77% 中枢无"中枢后一笔"）；本 getter 对每条中枢裁掉尾部创出
+    /// 剩余集合新极值的成员（前三笔定义集永不裁，zg/zd 不变，gg/dd 重算）。
+    /// 需要"离开笔已分离"语义的下游（段级/买卖点扫描）用这个；常规消费
+    /// （快照橙框、区间判断）继续用 zs_list。
+    #[getter]
+    fn zs_strict_list(&self, py: Python) -> PyResult<Vec<Py<crate::objects::zs::ZS>>> {
+        self.cached_handles(
+            py,
+            || {
+                utils::get_zs_seq_strict(&self.get_finished_bis())
+                    .into_iter()
+                    .filter(|z| z.bis.len() >= 3)
+                    .map(|z| Py::new(py, z))
+                    .collect()
+            },
+            |c| c.zs_strict_list.as_ref(),
+            |c, v| c.zs_strict_list = Some(v),
         )
     }
 
