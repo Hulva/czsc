@@ -29,17 +29,26 @@
 
 ```bash
 # 1) 找 md 里引用的 czsc.xxx 符号，对照实际是否存在
-rg -n 'czsc\.[a-zA-Z_][a-zA-Z0-9_.]*' README.md CLAUDE.md docs/ \
-   | awk -F'czsc\\.' '{print $2}' | awk '{print $1}' | sort -u \
-   > /tmp/md_refs.txt
-uv run python -c "
-import czsc, sys
-refs = [l.strip().rstrip('.,)`\"') for l in open('/tmp/md_refs.txt') if l.strip()]
-for r in refs:
-    root = r.split('.')[0].rstrip('()')
-    if root and not hasattr(czsc, root):
-        print('MISSING in czsc:', r)
-"
+#    提取策略：rg -o --no-filename 只取匹配本身再 sort -u，不做整行切分，散文/路径不混入
+#    豁免（均为非符号引用）：czsc.html=示例产物文件名；czsc.git=clone URL 后缀；
+#    czsc.rs=Rust 源码文件名（如 crates/czsc-core/src/czsc.rs）；czsc.xxx=散文占位符
+rg -o --no-filename 'czsc\.[a-zA-Z_][a-zA-Z0-9_.]*' README.md CLAUDE.md docs/ | sort -u \
+   | grep -vE '^czsc\.(html|git|rs|xxx)$' > /tmp/md_refs.txt
+uv run python - <<'PY'
+import czsc, importlib
+
+for line in open('/tmp/md_refs.txt'):
+    r = line.strip()
+    if not r:
+        continue
+    root = r.split('.')[1]  # 只验第一段属性，如 czsc.mock.xxx 只验 czsc.mock
+    if not hasattr(czsc, root):
+        # 子包未在 __init__ 导入（如 czsc.cli）时回退 import 验证
+        try:
+            importlib.import_module('czsc.' + root)
+        except ImportError:
+            print('MISSING in czsc:', r)
+PY
 
 # 2) 确认面向用户文档没有引用已删除的模块路径
 rg -n 'czsc\.svc|czsc\.signals\.|czsc\.core\b' README.md docs/ \
