@@ -115,6 +115,73 @@ fn zs_signature(zs_list: &Bound<'_, PyAny>) -> String {
     parts.join("|")
 }
 
+/// XD 结构签名（R4 缓存回归用）：方向+高低点（pyclass 面无 bis 属性），跨构造可比。
+fn xd_signature(xd_list: &Bound<'_, PyAny>) -> String {
+    let mut parts = Vec::new();
+    for item in xd_list.try_iter().unwrap() {
+        let item = item.unwrap();
+        let direction: String = item.getattr("direction").unwrap().str().unwrap().to_string();
+        let high: f64 = item.getattr("high").unwrap().extract().unwrap();
+        let low: f64 = item.getattr("low").unwrap().extract().unwrap();
+        parts.push(format!("{direction}@{high}/{low}"));
+    }
+    parts.join("|")
+}
+
+#[test]
+fn derived_getter_cache_xd_and_seg_bsp1() {
+    Python::initialize();
+    Python::attach(|py| {
+        // R4：xd_list / seg_bsp1_list 改走 GetterCache 后，命中/失效语义与基本 getter 一致
+        let mut all = zigzag(301);
+        let extra = all.pop().unwrap();
+        let c = CZSC::new(all, 200, 6).unwrap();
+        let obj = Py::new(py, c).unwrap();
+        let bound = obj.bind(py).as_any();
+
+        // ① 命中一致性（物化 vs 缓存）
+        let x1 = bound.getattr("xd_list").unwrap();
+        let x2 = bound.getattr("xd_list").unwrap();
+        assert_eq!(x1.len().unwrap(), x2.len().unwrap(), "xd_list 缓存命中长度漂移");
+        assert_eq!(
+            xd_signature(&x1),
+            xd_signature(&x2),
+            "xd_list 缓存命中内容漂移"
+        );
+
+        // ② update_bar 失效 → 与全新构造逐位一致
+        obj.borrow_mut(py).update_bar(extra);
+        let x3 = bound.getattr("xd_list").unwrap();
+        let fresh_c = CZSC::new(zigzag(301), 200, 6).unwrap();
+        let x_fresh = Py::new(py, fresh_c)
+            .unwrap()
+            .bind(py)
+            .as_any()
+            .getattr("xd_list")
+            .unwrap();
+        assert_eq!(
+            x3.len().unwrap(),
+            x_fresh.len().unwrap(),
+            "update 后 xd_list 与全新重算长度不一致"
+        );
+        assert_eq!(
+            xd_signature(&x3),
+            xd_signature(&x_fresh),
+            "update 后 xd_list 与全新重算内容不一致"
+        );
+
+        // ③ seg_bsp1_list 缓存命中（链式派生 xd→seg_bsp1 共享同一失效版本）
+        let s1 = bound.getattr("seg_bsp1_list").unwrap();
+        let s2 = bound.getattr("seg_bsp1_list").unwrap();
+        assert_eq!(
+            s1.len().unwrap(),
+            s2.len().unwrap(),
+            "seg_bsp1_list 缓存命中长度漂移"
+        );
+    });
+}
+
+
 #[test]
 fn getter_returns_fresh_list_object() {
     Python::initialize();

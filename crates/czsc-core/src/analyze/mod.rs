@@ -157,6 +157,9 @@ struct GetterCache {
     finished_bis: Option<Vec<Py<BI>>>,
     zs_list: Option<Vec<Py<crate::objects::zs::ZS>>>,
     fx_list: Option<Vec<Py<FX>>>,
+    /// 派生结构（R4：笔列表的纯函数，与四基本 getter 同一套 version 失效语义）
+    xd_list: Option<Vec<Py<crate::objects::xd::XD>>>,
+    seg_bsp1_list: Option<Vec<Py<crate::objects::seg_bsp::SegBSP>>>,
 }
 
 #[cfg(feature = "python")]
@@ -788,22 +791,37 @@ impl CZSC {
         )
     }
 
-    /// 线段列表（离线划分直算，未缓存；Python 消费入口）
+    /// 线段列表（R4：改走 GetterCache，与四基本 getter 同一套 version 失效语义；
+    /// 派生 = 笔列表纯函数，笔面不动则派生必不动，缓存安全）
     #[getter]
     fn xd_list(&self, py: Python) -> PyResult<Vec<Py<XD>>> {
-        self.get_xd_list()
-            .into_iter()
-            .map(|x| Py::new(py, x))
-            .collect()
+        self.cached_handles(
+            py,
+            || {
+                self.get_xd_list()
+                    .into_iter()
+                    .map(|x| Py::new(py, x))
+                    .collect()
+            },
+            |c| c.xd_list.as_ref(),
+            |c, v| c.xd_list = Some(v),
+        )
     }
 
-    /// 段级一买列表（T1，离线直算未缓存；HULV-88 门2 Python 消费入口）
+    /// 段级一买列表（T1；R4：改走 GetterCache，链式派生 xd→seg_bsp1 共享同一失效版本）
     #[getter]
     fn seg_bsp1_list(&self, py: Python) -> PyResult<Vec<Py<SegBSP>>> {
-        self.get_seg_bsp1_list()
-            .into_iter()
-            .map(|x| Py::new(py, x))
-            .collect()
+        self.cached_handles(
+            py,
+            || {
+                self.get_seg_bsp1_list()
+                    .into_iter()
+                    .map(|x| Py::new(py, x))
+                    .collect()
+            },
+            |c| c.seg_bsp1_list.as_ref(),
+            |c, v| c.seg_bsp1_list = Some(v),
+        )
     }
 
     /// 获取分型列表（属性，与 czsc 库兼容）
