@@ -55,9 +55,18 @@ def df_to_raw_bars(df, freq: str, symbol: str = "symbol") -> list:
     f = getattr(Freq, name, None)
     if f is None:
         raise ValueError(f"未知 freq: {freq!r}（可用别名见 czsc.replay 文档）")
+    # 日期列: dt/date/trade_date/bar_time 列, 或 DatetimeIndex
+    dcol = next(
+        (cn for cn in ("dt", "date", "trade_date", "bar_time") if cn in df.columns),
+        None,
+    )
     out = []
     for i, row in enumerate(df.itertuples(index=False)):
-        d = row.dt if isinstance(row.dt, datetime) else datetime.combine(row.dt, datetime.min.time())
+        if dcol is not None:
+            raw_dt = getattr(row, dcol)
+        else:
+            raw_dt = df.index[i]
+        d = raw_dt if isinstance(raw_dt, datetime) else datetime.combine(raw_dt, datetime.min.time())
         vol = float(getattr(row, "vol", 0.0) or 0.0)
         amount = getattr(row, "amount", None)
         amount = float(amount) if amount is not None else abs(float(row.close) * vol)
