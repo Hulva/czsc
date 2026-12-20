@@ -116,7 +116,10 @@ CI 因 `pyo3/extension-module` 限制，只对 5 个纯 Rust crate 跑 `cargo te
 - [ ] `cargo fmt --all -- --check` 通过
 - [ ] **stub 已重新生成并 commit**：
   ```bash
+  # LD_LIBRARY_PATH 前置（HULV-121）：uv 托管 CPython 的 libpython 不在 ldconfig，缺此行则 stub_gen 动态加载失败；
+  # 系统 Python 的 LIBDIR 已在 ldconfig，重复设置无害
   PYO3_PYTHON=$(uv run python -c 'import sys; print(sys.executable)') \
+  LD_LIBRARY_PATH=$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))') \
     cargo run --bin stub_gen -p czsc-python --no-default-features --features stub-gen
   git diff --exit-code czsc/_native/__init__.pyi   # 必须无差异
   ```
@@ -229,6 +232,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --release
 cargo test -p czsc-derive -p czsc-core -p czsc-utils -p czsc-ta -p czsc-signal-macros
 PYO3_PYTHON=$(uv run python -c 'import sys; print(sys.executable)') \
+LD_LIBRARY_PATH=$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))') \
   cargo run --bin stub_gen -p czsc-python --no-default-features --features stub-gen
 git diff --exit-code czsc/_native/__init__.pyi
 uv run maturin develop --release

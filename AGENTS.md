@@ -28,7 +28,7 @@ CZSC（缠中说禅技术分析工具）：Rust + Python 混合量化库。缠�
 - 日常测试 `uv run --no-sync pytest`；`--no-sync` 跳过每次 4–5s 的 lockfile/venv 校验，只有 `pyproject.toml`/`uv.lock` 变更后才跑 `uv sync --extra dev`（或 `--extra all`）。
 - 全套含慢测试 `uv run --no-sync pytest --run-slow`；`@pytest.mark.slow` 默认跳过（`tests/conftest.py`），CI 不跑 `--run-slow`。
 - 改动 Rust 后先 `uv run --no-sync maturin develop --release` 重建 `czsc._native`；Python 侧没有回退实现。
-- 改动 PyO3 暴露签名或 `#[gen_stub_*]` 后重生成并提交 stub（CI `stub-drift` 要求零 diff）：`PYO3_PYTHON=$(uv run --no-sync python -c 'import sys; print(sys.executable)') cargo run --bin stub_gen -p czsc-python --no-default-features --features stub-gen`
+- 改动 PyO3 暴露签名或 `#[gen_stub_*]` 后重生成并提交 stub（CI `stub-drift` 要求零 diff）：`PYO3_PYTHON=$(uv run --no-sync python -c 'import sys; print(sys.executable)') LD_LIBRARY_PATH=$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))') cargo run --bin stub_gen -p czsc-python --no-default-features --features stub-gen`（`LD_LIBRARY_PATH` 前置不可省：uv 托管 CPython 的 libpython 不在 ldconfig，缺则动态加载失败；系统 Python 命中已在 ldconfig 的路径，重复设置无害）
 - CI 的 Rust 单测按 crate 跑 `cargo test -p <crate> --no-fail-fast`，覆盖 `czsc-derive` `czsc-core` `czsc-utils` `czsc-ta` `czsc-signal-macros`；`czsc-signals` / `czsc-trader` / `czsc-python` 通过 maturin + pytest 验证。
 - 要求 Python ≥ 3.10（`pyproject.toml`，`crates/czsc-python/build.rs` 校验）与 Rust stable（`rust-toolchain.toml`）。
 
