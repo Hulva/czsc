@@ -38,11 +38,23 @@ __all__ = ["df_to_raw_bars", "iter_first_seen", "bi_keys", "drop_stale_events"]
 def df_to_raw_bars(df, freq: str, symbol: str = "symbol") -> list:
     """标准 K 线 DataFrame（dt/open/close/high/low/vol 升序）→ RawBar 列表。
 
-    金额缺失时以 close×vol 兜底（RawBar 构造必需字段）。
+    金额缺失时以 close×vol 兜底（RawBar 构造必需字段）。freq 接受
+    ``czsc.Freq`` 成员名（'D'/'F30'...）与常用别名（'日线'/'周线'/'d'/'w'/
+    '30m' 等）。
     """
     from czsc import Freq, RawBar
 
-    f = getattr(Freq, freq) if isinstance(freq, str) else freq
+    aliases = {
+        "日线": "D", "d": "D", "day": "D", "1d": "D",
+        "周线": "W", "w": "W", "week": "W",
+        "月线": "M", "m": "M", "month": "M",
+        "30m": "F30", "60m": "F60", "5m": "F5", "15m": "F15",
+        "120m": "F120", "240m": "F240",
+    }
+    name = aliases.get(freq, freq)
+    f = getattr(Freq, name, None)
+    if f is None:
+        raise ValueError(f"未知 freq: {freq!r}（可用别名见 czsc.replay 文档）")
     out = []
     for i, row in enumerate(df.itertuples(index=False)):
         d = row.dt if isinstance(row.dt, datetime) else datetime.combine(row.dt, datetime.min.time())
