@@ -957,6 +957,7 @@ pub fn zdy_dif_v230528(c: &CZSC, params: &ParamView, cache: &mut TaCache) -> Vec
 /// - 段数 ≥3 时取倒数第 3 段与倒数第 1 段（同色隔一段反色）；
 /// - 红柱: 段2收盘max > 段1收盘max 且 峰2 < 峰1×ratio → 顶背驰候选；
 /// - 绿柱: 段2收盘min < 段1收盘min 且 峰2 < 峰1×ratio → 底背驰候选。
+///
 /// 返回 (顶背驰候选, 底背驰候选, 文案)；段数不足返回 (None, None, 数据不足)。
 pub(crate) fn macd24_peak_compare(
     hist: &[f64],

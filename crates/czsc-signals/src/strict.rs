@@ -94,6 +94,29 @@ fn template_k3_version(t3: &str) -> Option<&str> {
     trailing_digits(t3)
 }
 
+/// 模板分段：按 '_' 切分，但 `{...}` 占位符视为整体不切（参数名可含下划线，
+/// 如 zdy_macd24_bc_V261220 的 `{peak_ratio}`、pos 族的 `{pos_name}` 与
+/// 均线系的 `{ma_type}`——朴素 `split('_')` 会把占位符切断，致健康键误报
+/// unknown_signal，HULV-125）。
+fn split_template_segments(template: &str) -> Vec<&str> {
+    let mut segs = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    for (i, ch) in template.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '_' if depth == 0 => {
+                segs.push(&template[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    segs.push(&template[start..]);
+    segs
+}
+
 /// 校验单个信号键。返回 None 表示键健康（能对上注册模板且版本一致）。
 pub fn validate_signal_key(key: &str) -> Option<KeyIssue> {
     if let Err(e) = key.parse::<Signal>() {
@@ -113,7 +136,7 @@ pub fn validate_signal_key(key: &str) -> Option<KeyIssue> {
     let mut best: Option<(&'static str, &'static str, String)> = None; // (name, t3, 新k3版本)
     let mut near: Vec<&'static str> = Vec::new();
     for (name, meta) in SIGNAL_REGISTRY.iter() {
-        let segs: Vec<&str> = meta.param_template.split('_').collect();
+        let segs: Vec<&str> = split_template_segments(meta.param_template);
         if segs.len() < 3 {
             continue;
         }
@@ -144,7 +167,7 @@ pub fn validate_signal_key(key: &str) -> Option<KeyIssue> {
     // trader 注册表：k2 与 k3 都必须匹配（trader 模板的 k2 常为双频占位符
     // 如 {freq1}_{freq2}_...，纯 k2 匹配会全通配抢答）
     for (name, meta) in TRADER_SIGNAL_REGISTRY.iter() {
-        let segs: Vec<&str> = meta.param_template.split('_').collect();
+        let segs: Vec<&str> = split_template_segments(meta.param_template);
         if segs.len() < 3 {
             continue;
         }

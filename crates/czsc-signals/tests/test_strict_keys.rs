@@ -72,3 +72,38 @@ fn batch_dedup_and_aggregation() {
     assert_eq!(issues.len(), 2, "4 键（去重后 3）应报 2 个问题：{issues:?}");
     assert!(issues.iter().all(|i| i.kind == KeyIssueKind::OldKeyVersion));
 }
+
+#[test]
+fn underscore_placeholder_template_key_passes_hulv125() {
+    // HULV-125：参数名含下划线的占位符（{peak_ratio}/{ma_type}/{pos_name}）
+    // 曾被朴素 split('_') 切断，健康键误报 unknown_signal（strict 门禁
+    // 默认开启时会误拦这批信号的条件键）。
+    // kline：zdy_macd24_bc_V261220（R2）
+    assert!(
+        validate_signal_key("日线_P100MACD24柱峰背驰_V261220_顶背驰候选_任意_任意_0").is_none(),
+        "R2 健康键不应误报 unknown_signal"
+    );
+    assert!(
+        validate_signal_key("日线_P80MACD24柱峰背驰_V261220_底背驰候选_任意_任意_0").is_none(),
+        "参数渲染差异（P80）也应健康"
+    );
+    // kline 存量：vol_single_ma_V230214（{ma_type}）
+    assert!(
+        validate_signal_key("日线_D1VOL#SMA#20_分类V230214_任意_任意_任意_0").is_none(),
+        "含 {{ma_type}} 的存量信号键也应健康"
+    );
+    // trader/pos 族：pos_bar_stop_V230524（{pos_name}）
+    assert!(
+        validate_signal_key("固定10%_日线N3K_止损V230524_任意_任意_任意_0").is_none(),
+        "含 {{pos_name}} 的 pos 键也应健康"
+    );
+    // 近似候选诊断恢复完整（zdy_macd24 的 k3 字面 V261220 可命中 near）
+    let issue = validate_signal_key("日线_ZZZZZZ_V261220_任意_任意_任意_0")
+        .expect("未注册键必须报 UnknownSignal");
+    assert_eq!(issue.kind, KeyIssueKind::UnknownSignal);
+    assert!(
+        issue.suggestion.contains("zdy_macd24_bc_V261220"),
+        "近似候选应含 zdy_macd24_bc_V261220：{}",
+        issue.suggestion
+    );
+}
