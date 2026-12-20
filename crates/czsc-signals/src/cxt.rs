@@ -3098,3 +3098,202 @@ pub fn cxt_sub_level_bc_v261108(c: &CZSC, params: &ParamView, cache: &mut TaCach
     };
     make_kline_signal_v2(&k1, &k2, k3, label, &format!("{}笔", n))
 }
+
+// ── R3: 原始幅度背驰（HULV-86 终裁最优口径的产品化, 2026-12-20）──────────
+
+/// 原始幅度背驰判定（纯函数, 便于单测）。
+///
+/// 对齐 HULV-86 终裁：12+1 个背驰口径中「原始 ¥ 幅度门」即最优
+/// （amp_base +1.95% [1.81,2.09], 归一化系全显著更差 -0.27~-0.86pp,
+/// 机制=归一化损失价格水平衰减补偿 0.76pp）。幅度=|high−low| 原始差,
+/// 方向无关（幅度门无需 slope/rsi 类方向分支）。
+///
+/// 锚定与出段取法复用 `cxt_sub_level_bc_V261108`（#8）：进段=中枢首笔,
+/// 出段=成员中创出 gg/dd 的同向极值笔（最后一根, i≥3）。
+/// 返回 Some((是否背驰, 进段幅度, 出段幅度))；锚不全返回 None。
+pub(crate) fn amp_bc_pick(bis: &[BI], th_pct: f64) -> Option<(bool, f64, f64)> {
+    let bi_in = bis.first()?;
+    if bis.len() < 4 {
+        return None;
+    }
+    let gg = bis
+        .iter()
+        .map(BI::get_high)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let dd = bis.iter().map(BI::get_low).fold(f64::INFINITY, f64::min);
+    let idx_out = bis
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| {
+            let apex = if b.direction == Direction::Up {
+                (b.get_high() - gg).abs() < 1e-9
+            } else {
+                (b.get_low() - dd).abs() < 1e-9
+            };
+            apex && b.direction == bi_in.direction && *i >= 3
+        })
+        .map(|(i, _)| i)
+        .next_back()?;
+    let bi_out = &bis[idx_out];
+    let in_amp = (bi_in.get_high() - bi_in.get_low()).abs();
+    let out_amp = (bi_out.get_high() - bi_out.get_low()).abs();
+    if !in_amp.is_finite() || in_amp <= 0.0 {
+        return None;
+    }
+    Some((out_amp <= in_amp * th_pct / 100.0, in_amp, out_amp))
+}
+
+/// cxt_amp_bc_V261220：原始幅度背驰辅助信号（R3）
+///
+/// 参数模板：`"{freq}_D{di}T{th}原始幅度背驰_V261220"`
+///
+/// 信号逻辑（以最近有效中枢为锚, 同 `cxt_sub_level_bc_V261108`）：
+/// 进段=中枢首笔, 出段=成员中创出 gg/dd 的同向极值笔;
+/// 出段原始 ¥ 幅度 ≤ 进段 × th% → 背驰（HULV-86: 幅度门即 12+1 口径最优,
+/// rate 0.9 实测带 CI 最宽; 归一化变体全显著更差勿再加）。
+#[signal(category = "kline", name = "cxt_amp_bc_V261220", template = "{freq}_D{di}T{th}原始幅度背驰_V261220", opcode = "CxtAmpBcV261220", param_kind = "CxtAmpBcV261220")]
+pub fn cxt_amp_bc_v261220(c: &CZSC, params: &ParamView, _cache: &mut TaCache) -> Vec<Signal> {
+    let di = params.usize("di", 1);
+    let th = params.usize("th", 90) as f64;
+    let k1 = c.freq.to_string();
+    let k2 = format!("D{di}T{}原始幅度背驰", th as i32);
+    let k3 = "V261220";
+    let finished = c.get_finished_bis();
+    if finished.len() < 7 {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    }
+    let zss = get_valid_zs_seq(&finished);
+    let Some(zs) = zss.last() else {
+        return make_kline_signal_v1(&k1, &k2, k3, "其他");
+    };
+    match amp_bc_pick(&zs.bis, th) {
+        Some((true, _, _)) => match zs.bis[0].direction {
+            Direction::Down => make_kline_signal_v1(&k1, &k2, k3, "下跌背驰"),
+            _ => make_kline_signal_v1(&k1, &k2, k3, "上涨背驰"),
+        },
+        Some((false, _, _)) => make_kline_signal_v1(&k1, &k2, k3, "无背驰"),
+        None => make_kline_signal_v1(&k1, &k2, k3, "其他"),
+    }
+}
+
+#[cfg(test)]
+mod amp_bc_tests {
+    use super::amp_bc_pick;
+    use std::sync::Arc;
+
+    use chrono::{TimeZone, Utc};
+    use czsc_core::objects::bar::{NewBar, NewBarBuilder};
+    use czsc_core::objects::bi::{BI, BIBuilder};
+    use czsc_core::objects::direction::Direction;
+    use czsc_core::objects::freq::Freq;
+    use czsc_core::objects::fx::{FX, FXBuilder};
+    use czsc_core::objects::mark::Mark;
+
+    fn nb(ts: i64, high: f64, low: f64) -> NewBar {
+        NewBarBuilder::default()
+            .symbol(Arc::<str>::from("000001"))
+            .dt(Utc.timestamp_opt(ts, 0).unwrap())
+            .freq(Freq::F30)
+            .id(0)
+            .open((high + low) / 2.0)
+            .close((high + low) / 2.0)
+            .high(high)
+            .low(low)
+            .vol(100.0)
+            .amount(100.0 * (high + low) / 2.0)
+            .elements(Vec::new())
+            .build()
+            .unwrap()
+    }
+
+    fn fx(ts: i64, mark: Mark, level: f64) -> FX {
+        let k1 = nb(ts - 1800, level - 0.5, level - 1.5);
+        let k2 = nb(ts, level + 0.5, level - 0.5);
+        let k3 = nb(ts + 1800, level - 0.2, level - 1.0);
+        let mark_clone = mark.clone();
+        FXBuilder::default()
+            .symbol(Arc::<str>::from("000001"))
+            .dt(Utc.timestamp_opt(ts, 0).unwrap())
+            .mark(mark_clone)
+            .high(k2.high)
+            .low(k2.low)
+            .fx(if matches!(mark, Mark::G) { k2.high } else { k2.low })
+            .elements(vec![k1, k2, k3])
+            .build()
+            .unwrap()
+    }
+
+    fn make_bi(
+        ts_a: i64,
+        mark_a: Mark,
+        level_a: f64,
+        ts_b: i64,
+        mark_b: Mark,
+        level_b: f64,
+        direction: Direction,
+    ) -> BI {
+        let fx_a = fx(ts_a, mark_a, level_a);
+        let fx_b = fx(ts_b, mark_b, level_b);
+        let bars = vec![
+            nb(ts_a, level_a + 0.5, level_a - 0.5),
+            nb(
+                (ts_a + ts_b) / 2,
+                (level_a + level_b) / 2.0 + 0.5,
+                (level_a + level_b) / 2.0 - 0.5,
+            ),
+            nb(ts_b, level_b + 0.5, level_b - 0.5),
+        ];
+        BIBuilder::default()
+            .symbol(Arc::<str>::from("000001"))
+            .fx_a(fx_a)
+            .fx_b(fx_b.clone())
+            .fxs(vec![fx_b])
+            .direction(direction)
+            .bars(bars)
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn amp_divergence_when_out_shrinks() {
+        // 中枢成员: 进段 Down 10.5→4.5 (amp 6.0), 出段=第5笔 Down 9.0→4.0
+        // (amp 5.0, 创新低 dd-maker) → 5.0 ≤ 6.0×0.9 → 背驰
+        let bis = vec![
+            make_bi(100, Mark::G, 10.0, 200, Mark::D, 5.0, Direction::Down),
+            make_bi(200, Mark::D, 5.0, 300, Mark::G, 9.0, Direction::Up),
+            make_bi(300, Mark::G, 9.0, 400, Mark::D, 6.0, Direction::Down),
+            make_bi(400, Mark::D, 6.0, 500, Mark::G, 9.5, Direction::Up),
+            make_bi(500, Mark::G, 8.5, 600, Mark::D, 4.5, Direction::Down),
+        ];
+        let (bc, in_amp, out_amp) = amp_bc_pick(&bis, 90.0).unwrap();
+        assert!(bc, "出段幅度收缩 → 背驰");
+        assert!((in_amp - 6.0).abs() < 1e-6, "in_amp={in_amp}");
+        assert!((out_amp - 5.0).abs() < 1e-6, "out_amp={out_amp}");
+    }
+
+    #[test]
+    fn no_divergence_when_out_expands() {
+        // 出段 Down 10.0→3.5: fx 10.5/3.0 → amp 7.5 > 6.0×0.9 → 非背驰
+        let bis = vec![
+            make_bi(100, Mark::G, 10.0, 200, Mark::D, 5.0, Direction::Down),
+            make_bi(200, Mark::D, 5.0, 300, Mark::G, 9.0, Direction::Up),
+            make_bi(300, Mark::G, 9.0, 400, Mark::D, 6.0, Direction::Down),
+            make_bi(400, Mark::D, 6.0, 500, Mark::G, 9.5, Direction::Up),
+            make_bi(500, Mark::G, 9.5, 600, Mark::D, 4.0, Direction::Down),
+        ];
+        let (bc, _, _) = amp_bc_pick(&bis, 90.0).unwrap();
+        assert!(!bc);
+    }
+
+    #[test]
+    fn none_when_no_extreme_member() {
+        // 成员内无创新极值的同向笔（i≥3 处缺 dd-maker）→ None
+        let bis = vec![
+            make_bi(100, Mark::G, 10.0, 200, Mark::D, 5.0, Direction::Down),
+            make_bi(200, Mark::D, 5.0, 300, Mark::G, 9.0, Direction::Up),
+            make_bi(300, Mark::G, 9.0, 400, Mark::D, 6.0, Direction::Down),
+            make_bi(400, Mark::D, 6.5, 500, Mark::G, 9.0, Direction::Up),
+        ];
+        assert!(amp_bc_pick(&bis, 90.0).is_none());
+    }
+}
