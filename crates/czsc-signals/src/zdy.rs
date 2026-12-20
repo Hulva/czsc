@@ -946,3 +946,193 @@ pub fn zdy_dif_v230528(c: &CZSC, params: &ParamView, cache: &mut TaCache) -> Vec
     }
     make_kline_signal_v1(&k1, &k2, k3, "其他")
 }
+
+// ── R2: 第 24 课 MACD 柱峰背驰（HULV-119 验证口径移植, 2026-12-20）──────────
+
+/// 同号柱分段 + 峰值/价格极值比较（纯函数, 便于单测）。
+///
+/// 对齐 lquant `chanlun_snapshot.macd_bar_divergence`（HULV-119, Q33 万科
+/// 2007-01-11 真例复现: 幅度门盲区处正确发火）：
+/// - `hist` 按符号分段（同号连续为一段, 0/非有限跳过）；
+/// - 段数 ≥3 时取倒数第 3 段与倒数第 1 段（同色隔一段反色）；
+/// - 红柱: 段2收盘max > 段1收盘max 且 峰2 < 峰1×ratio → 顶背驰候选；
+/// - 绿柱: 段2收盘min < 段1收盘min 且 峰2 < 峰1×ratio → 底背驰候选。
+/// 返回 (顶背驰候选, 底背驰候选, 文案)；段数不足返回 (None, None, 数据不足)。
+pub(crate) fn macd24_peak_compare(
+    hist: &[f64],
+    close: &[f64],
+    ratio: f64,
+) -> (Option<bool>, Option<bool>, String) {
+    let mut runs: Vec<(usize, usize, f64)> = Vec::new();
+    let mut i = 0usize;
+    while i < hist.len() {
+        let s = hist[i];
+        if !s.is_finite() || s == 0.0 {
+            i += 1;
+            continue;
+        }
+        let sign = s.signum();
+        let mut j = i;
+        while j + 1 < hist.len() && hist[j + 1].is_finite() && hist[j + 1].signum() == sign {
+            j += 1;
+        }
+        runs.push((i, j, sign));
+        i = j + 1;
+    }
+    if runs.len() < 3 {
+        return (None, None, "数据不足".to_string());
+    }
+    let (s1, e1, g1) = runs[runs.len() - 3];
+    let (s2, e2, g2) = runs[runs.len() - 1];
+    let peak1 = hist[s1..=e1].iter().fold(0.0f64, |a: f64, x: &f64| a.max(x.abs()));
+    let peak2 = hist[s2..=e2].iter().fold(0.0f64, |a: f64, x: &f64| a.max(x.abs()));
+    if g1 == 1.0 && g2 == 1.0 {
+        let new_ext = close[s2..=e2]
+            .iter()
+            .fold(f64::NEG_INFINITY, |a: f64, x: &f64| a.max(*x))
+            > close[s1..=e1].iter().fold(f64::NEG_INFINITY, |a: f64, x: &f64| a.max(*x));
+        let top = new_ext && peak2 < peak1 * ratio;
+        (
+            Some(top),
+            None,
+            format!(
+                "价{} 红柱峰{peak2:.3}{}前段{peak1:.3}",
+                if new_ext { "新高" } else { "未新高" },
+                if peak2 < peak1 * ratio { "<" } else { "≥" }
+            ),
+        )
+    } else if g1 == -1.0 && g2 == -1.0 {
+        let new_ext = close[s2..=e2]
+            .iter()
+            .fold(f64::INFINITY, |a: f64, x: &f64| a.min(*x))
+            < close[s1..=e1].iter().fold(f64::INFINITY, |a: f64, x: &f64| a.min(*x));
+        let bottom = new_ext && peak2 < peak1 * ratio;
+        (
+            None,
+            Some(bottom),
+            format!(
+                "价{} 绿柱峰{peak2:.3}{}前段{peak1:.3}",
+                if new_ext { "新低" } else { "未新低" },
+                if peak2 < peak1 * ratio { "<" } else { "≥" }
+            ),
+        )
+    } else {
+        (None, None, "尾段非同色隔段".to_string())
+    }
+}
+
+/// zdy_macd24_bc_V261220：第 24 课 MACD 柱峰背驰（R2 移植）
+///
+/// 参数模板：`"{freq}_P{peak_ratio}MACD24柱峰背驰_V261220"`
+///
+/// 信号逻辑（对齐 lquant `chanlun_snapshot.macd_bar_divergence`，缠师《教你
+/// 炒股票》第 24 课口径）：
+/// 1. 全序列 MACD(12,26,9) 柱按符号分段，同号连续为一段；
+/// 2. 取倒数第 3 段与倒数第 1 段（同色隔一段反色）对比 |柱| 峰值；
+/// 3. 价格创新高（低）而红（绿）柱峰未增长 → 顶（底）背驰候选。
+///
+/// 定位：显示/研究并行口径（与笔级幅度门互为盲区互补，HULV-119 N2），
+/// 不构成买卖点判定——生产交易判定 = 笔级 E1 原始幅度门（HULV-86 终裁）。
+#[signal(category = "kline", name = "zdy_macd24_bc_V261220", template = "{freq}_P{peak_ratio}MACD24柱峰背驰_V261220", opcode = "ZdyMacd24BcV261220", param_kind = "ZdyMacd24BcV261220")]
+pub fn zdy_macd24_bc_v261220(c: &CZSC, params: &ParamView, cache: &mut TaCache) -> Vec<Signal> {
+    let peak_ratio_pct = get_usize_param(params, "peak_ratio", 100);
+    let k1 = c.freq.to_string();
+    let k2 = format!("P{peak_ratio_pct}MACD24柱峰背驰");
+    let k3 = "V261220";
+    let min_bars = 12 + 26 + 9 + 168;
+    if c.bars_raw.len() < min_bars {
+        return make_kline_signal_v1(&k1, &k2, k3, "数据不足");
+    }
+    let cache_key = "MACD12#26#9";
+    update_macd_cache(c, cache_key, 12, 26, 9, cache);
+    let Some(mc) = cache.macd.get(cache_key) else {
+        return make_kline_signal_v1(&k1, &k2, k3, "数据不足");
+    };
+    let id_to_row: HashMap<i32, usize> =
+        mc.ids.iter().enumerate().map(|(r, id)| (*id, r)).collect();
+    let mut hist: Vec<f64> = Vec::with_capacity(c.bars_raw.len());
+    let mut close: Vec<f64> = Vec::with_capacity(c.bars_raw.len());
+    for b in &c.bars_raw {
+        let Some(r) = id_to_row.get(&b.id) else {
+            return make_kline_signal_v1(&k1, &k2, k3, "数据不足");
+        };
+        hist.push(mc.macd[*r]);
+        close.push(b.close);
+    }
+    let (top, bottom, detail) = macd24_peak_compare(&hist, &close, peak_ratio_pct as f64 / 100.0);
+    let state = if top == Some(true) {
+        "顶背驰候选"
+    } else if bottom == Some(true) {
+        "底背驰候选"
+    } else {
+        "无背驰"
+    };
+    let _ = detail;
+    make_kline_signal_v1(&k1, &k2, k3, state)
+}
+
+#[cfg(test)]
+mod macd24_tests {
+    use super::macd24_peak_compare;
+
+    #[test]
+    fn top_divergence_new_high_smaller_peak() {
+        // 红柱段(+) 绿柱段(-) 红柱段(+)：段3 价格新高且峰值缩小 → 顶背驰
+        let hist = [1.0, 2.0, -1.0, -0.5, 0.6, 0.4];
+        let close = [10.0, 11.0, 10.5, 10.0, 12.0, 12.5];
+        let (top, bottom, detail) = macd24_peak_compare(&hist, &close, 1.0);
+        assert_eq!(top, Some(true));
+        assert_eq!(bottom, None);
+        assert!(detail.contains("新高"), "detail={detail}");
+    }
+
+    #[test]
+    fn bottom_divergence_new_low_smaller_peak() {
+        let hist = [-1.0, -2.0, 1.0, 0.5, -0.6, -0.4];
+        let close = [10.0, 8.0, 9.0, 9.5, 7.5, 7.0];
+        let (top, bottom, detail) = macd24_peak_compare(&hist, &close, 1.0);
+        assert_eq!(top, None);
+        assert_eq!(bottom, Some(true));
+        assert!(detail.contains("新低"));
+    }
+
+    #[test]
+    fn no_divergence_when_peak_grows() {
+        // 价格新高但柱峰更大 → 非背驰
+        let hist = [1.0, 2.0, -1.0, -0.5, 0.6, 3.0];
+        let close = [10.0, 11.0, 10.5, 10.0, 12.0, 12.5];
+        let (top, _, _) = macd24_peak_compare(&hist, &close, 1.0);
+        assert_eq!(top, Some(false));
+    }
+
+    #[test]
+    fn no_divergence_when_no_new_extreme() {
+        let hist = [1.0, 2.0, -1.0, -0.5, 0.6, 0.4];
+        let close = [12.0, 11.0, 10.5, 10.0, 9.0, 8.0];
+        let (top, _, _) = macd24_peak_compare(&hist, &close, 1.0);
+        assert_eq!(top, Some(false), "价未新高 → 非顶背驰");
+    }
+
+    #[test]
+    fn insufficient_runs() {
+        let hist = [1.0, -1.0, 1.0, -1.0];
+        let (top, bottom, detail) = macd24_peak_compare(&hist, &[10.0; 4], 1.0);
+        // 4 段同号交替 → 有 4 个 run ≥3 → 会取 [-3] 与 [-1] 同色比较
+        // (run[1]=(-) 与 run[3]=(-)): 价格平 → 非背驰
+        assert_eq!(top, None);
+        assert_eq!(bottom, Some(false));
+        assert!(!detail.contains("数据不足"));
+        let (t2, b2, d2) = macd24_peak_compare(&[1.0, -1.0], &[10.0, 10.0], 1.0);
+        assert_eq!((t2, b2), (None, None));
+        assert!(d2.contains("数据不足"));
+    }
+
+    #[test]
+    fn zero_bars_skipped_in_runs() {
+        // 中间夹 0 值: 分段跳过 0, 段序列仍是 +-+ → 顶背驰判定不受 0 影响
+        let hist = [1.0, 2.0, 0.0, -1.0, -0.5, 0.0, 0.6, 0.4];
+        let close = [10.0, 11.0, 10.8, 10.5, 10.0, 10.2, 12.0, 12.5];
+        let (top, _, _) = macd24_peak_compare(&hist, &close, 1.0);
+        assert_eq!(top, Some(true));
+    }
+}
